@@ -1,1 +1,0 @@
-import{a as u}from"./state-CrHLuLHV.js";function s(e,o,t){u.useEffect(()=>{if(!o)return;const r=n=>{e.current&&!e.current.contains(n.target)&&t()},d=n=>{n.key==="Escape"&&t()};return document.addEventListener("mousedown",r),document.addEventListener("keydown",d),()=>{document.removeEventListener("mousedown",r),document.removeEventListener("keydown",d)}},[e,o,t])}export{s as u};
