@@ -1,0 +1,534 @@
+import { createBlankResumeDocument, DEFAULT_RESUME_ID } from '../constants/initialResume';
+import type {
+  LatexCompileResult,
+  ResumeDocument,
+  ServerTemplateItem,
+  TemplateId,
+} from '../types/resume';
+import { dedupeRequest, fnv1aHash, PersistentCacheStore } from '../utils/cacheManager';
+import { validateLatexSource, parseLatexToResumeDocument } from '../utils/latexGenerator';
+import {
+  buildProjectFilesFromResume,
+  COVER_LETTER_ENTRY_FILE,
+  DEFAULT_ENTRY_FILE,
+  resolveDocumentKindFromEntryFile,
+  resolveProjectSource,
+} from '../utils/latexProject';
+import { parseLatexZipFile } from '../utils/latexZipParser';
+import { ApiHttpError, apiFetchJson, apiUploadFormData, readStoredAuthBundle } from './apiClient';
+import { applyServerTemplateToDocument } from './templateService';
+
+const GUEST_DRAFT_STORAGE_KEY = 'froggie_guest_draft_v1';
+
+const resumeDocMemoryCache = new Map<string, ResumeDocument>();
+let cachedResumeList: ResumeDocument[] | null = null;
+let cachedScopeUserId: string | null = null;
+
+const latexCompileCache = new PersistentCacheStore<LatexCompileResult>({
+  maxEntries: 30,
+  ttlMs: 1000 * 60 * 30,
+});
+
+function ensureUserCacheScope(): string | null {
+  const currentUserId = readStoredAuthBundle()?.user.id ?? null;
+  if (cachedScopeUserId !== currentUserId) {
+    clearResumeMemoryCaches();
+    cachedScopeUserId = currentUserId;
+  }
+  return currentUserId;
+}
+
+export function clearResumeMemoryCaches(): void {
+  resumeDocMemoryCache.clear();
+  cachedResumeList = null;
+}
+
+function hydrateProjectFiles(doc: ResumeDocument): ResumeDocument {
+  const entryFile = doc.entryFile || DEFAULT_ENTRY_FILE;
+  const derivedKind = resolveDocumentKindFromEntryFile(entryFile);
+  if (Array.isArray(doc.files) && doc.files.length > 0) {
+    return {
+      ...doc,
+      documentKind: derivedKind,
+      entryFile,
+      folders: doc.folders && doc.folders.length > 0 ? doc.folders : ['sections'],
+    };
+  }
+  const built = buildProjectFilesFromResume({ ...doc, entryFile });
+  return {
+    ...doc,
+    documentKind: derivedKind,
+    entryFile,
+    folders: doc.folders ?? built.folders,
+    files: built.files,
+  };
+}
+
+function readGuestDraftSync(resumeId: string): ResumeDocument {
+  const memHit = resumeDocMemoryCache.get(resumeId);
+  if (memHit) return memHit;
+
+  if (resumeId === DEFAULT_RESUME_ID) {
+    try {
+      const raw = sessionStorage.getItem(GUEST_DRAFT_STORAGE_KEY);
+      if (raw) {
+        const parsed = hydrateProjectFiles(JSON.parse(raw) as ResumeDocument);
+        resumeDocMemoryCache.set(parsed.id, parsed);
+        return parsed;
+      }
+    } catch {
+      // Ignore storage parse issues
+    }
+  }
+
+  const starter = createBlankResumeDocument({ id: resumeId || DEFAULT_RESUME_ID });
+  resumeDocMemoryCache.set(starter.id, starter);
+  return starter;
+}
+
+export function readCachedResumeSync(resumeId: string): ResumeDocument {
+  ensureUserCacheScope();
+  const memHit = resumeDocMemoryCache.get(resumeId);
+  if (memHit) return memHit;
+  const userId = readStoredAuthBundle()?.user.id;
+  if (!userId) {
+    return readGuestDraftSync(resumeId);
+  }
+  const user = readStoredAuthBundle()?.user;
+  return createBlankResumeDocument({
+    id: resumeId || DEFAULT_RESUME_ID,
+    fullName: user?.name,
+    email: user?.email,
+  });
+}
+
+export function listSavedResumesSync(): ResumeDocument[] {
+  ensureUserCacheScope();
+  if (cachedResumeList) return cachedResumeList;
+  return Array.from(resumeDocMemoryCache.values());
+}
+
+export async function fetchAllResumes(): Promise<ResumeDocument[]> {
+  const userId = ensureUserCacheScope();
+  if (!userId) {
+    cachedResumeList = [];
+    return [];
+  }
+
+  return dedupeRequest(`resumes:list:${userId}`, async () => {
+    const docs = await apiFetchJson<ResumeDocument[]>('/api/resumes');
+    const hydrated = docs.map(hydrateProjectFiles);
+    resumeDocMemoryCache.clear();
+    for (const d of hydrated) {
+      resumeDocMemoryCache.set(d.id, d);
+    }
+    cachedResumeList = hydrated;
+    return hydrated;
+  });
+}
+
+export async function fetchResumeFromCache(resumeId: string): Promise<ResumeDocument> {
+  const userId = ensureUserCacheScope();
+  if (!userId) {
+    return readGuestDraftSync(resumeId);
+  }
+
+  const bundle = readStoredAuthBundle();
+  if (resumeId === DEFAULT_RESUME_ID) {
+    const all = await fetchAllResumes();
+    if (all.length > 0) {
+      return all[0];
+    }
+    const starter = createBlankResumeDocument({
+      id: DEFAULT_RESUME_ID,
+      fullName: bundle?.user.name,
+      email: bundle?.user.email,
+    });
+    resumeDocMemoryCache.set(starter.id, starter);
+    return starter;
+  }
+
+  const memHit = resumeDocMemoryCache.get(resumeId);
+  if (memHit) {
+    return memHit;
+  }
+
+  return dedupeRequest(`resumes:get:${userId}:${resumeId}`, async () => {
+    const doc = await apiFetchJson<ResumeDocument>(`/api/resumes/${encodeURIComponent(resumeId)}`);
+    const hydrated = hydrateProjectFiles(doc);
+    resumeDocMemoryCache.set(hydrated.id, hydrated);
+    return hydrated;
+  });
+}
+
+export async function persistResumeToCache(doc: ResumeDocument): Promise<ResumeDocument> {
+  const userId = ensureUserCacheScope();
+  const normalizedDoc = hydrateProjectFiles({
+    ...doc,
+    updatedAt: new Date().toISOString(),
+  });
+
+  if (!userId) {
+    resumeDocMemoryCache.set(normalizedDoc.id, normalizedDoc);
+    if (normalizedDoc.id === DEFAULT_RESUME_ID) {
+      try {
+        sessionStorage.setItem(GUEST_DRAFT_STORAGE_KEY, JSON.stringify(normalizedDoc));
+      } catch {
+        // Ignore session storage errors
+      }
+    }
+    return normalizedDoc;
+  }
+
+  let saved: ResumeDocument;
+  try {
+    saved = await apiFetchJson<ResumeDocument>(
+      `/api/resumes/${encodeURIComponent(normalizedDoc.id)}`,
+      {
+        method: 'PATCH',
+        body: {
+          title: normalizedDoc.title,
+          documentKind: normalizedDoc.documentKind,
+          linkedResumeId: normalizedDoc.linkedResumeId,
+          parentResumeId: normalizedDoc.parentResumeId,
+          tailoredForRole: normalizedDoc.tailoredForRole,
+          template: normalizedDoc.template,
+          entryFile: normalizedDoc.entryFile,
+          folders: normalizedDoc.folders,
+          files: normalizedDoc.files,
+          sectionOrder: normalizedDoc.sectionOrder,
+          sectionLabels: normalizedDoc.sectionLabels,
+          data: normalizedDoc.data,
+        },
+      },
+    );
+  } catch (err) {
+    if (err instanceof ApiHttpError && err.status === 404) {
+      saved = await apiFetchJson<ResumeDocument>('/api/resumes', {
+        method: 'POST',
+        body: {
+          id: normalizedDoc.id,
+          title: normalizedDoc.title,
+          documentKind: normalizedDoc.documentKind ?? 'resume',
+          linkedResumeId: normalizedDoc.linkedResumeId,
+          parentResumeId: normalizedDoc.parentResumeId,
+          tailoredForRole: normalizedDoc.tailoredForRole,
+          template: normalizedDoc.template,
+          entryFile: normalizedDoc.entryFile ?? DEFAULT_ENTRY_FILE,
+          folders: normalizedDoc.folders ?? ['sections'],
+          files: normalizedDoc.files ?? [],
+          sectionOrder: normalizedDoc.sectionOrder,
+          sectionLabels: normalizedDoc.sectionLabels,
+          data: normalizedDoc.data,
+        },
+      });
+    } else {
+      throw err;
+    }
+  }
+
+  const hydrated = hydrateProjectFiles(saved);
+  resumeDocMemoryCache.set(hydrated.id, hydrated);
+  if (cachedResumeList) {
+    const idx = cachedResumeList.findIndex((item) => item.id === hydrated.id);
+    if (idx >= 0) {
+      cachedResumeList = [
+        hydrated,
+        ...cachedResumeList.filter((item) => item.id !== hydrated.id),
+      ];
+    } else {
+      cachedResumeList = [hydrated, ...cachedResumeList];
+    }
+  }
+  return hydrated;
+}
+
+export async function createResumeInCache(params: {
+  title: string;
+  template: TemplateId;
+}): Promise<ResumeDocument> {
+  ensureUserCacheScope();
+  const bundle = readStoredAuthBundle();
+  const cleanTitle = params.title.trim() || `Resume_${new Date().toISOString().slice(0, 10)}`;
+  const starter = createBlankResumeDocument({
+    title: cleanTitle,
+    template: params.template || 'classic',
+    fullName: bundle?.user.name,
+    email: bundle?.user.email,
+  });
+
+  const created = await apiFetchJson<ResumeDocument>('/api/resumes', {
+    method: 'POST',
+    body: {
+      title: starter.title,
+      documentKind: resolveDocumentKindFromEntryFile(starter.entryFile),
+      template: starter.template,
+      entryFile: starter.entryFile,
+      folders: starter.folders,
+      files: starter.files,
+      sectionOrder: starter.sectionOrder,
+      sectionLabels: starter.sectionLabels,
+      data: starter.data,
+    },
+  });
+
+  const hydrated = hydrateProjectFiles(created);
+  resumeDocMemoryCache.set(hydrated.id, hydrated);
+  cachedResumeList = cachedResumeList ? [hydrated, ...cachedResumeList] : [hydrated];
+  return hydrated;
+}
+
+export async function createCoverLetterDocInCache(params: {
+  title: string;
+  latexSource: string;
+  linkedResumeId?: string;
+  template?: TemplateId;
+}): Promise<ResumeDocument> {
+  ensureUserCacheScope();
+  const linked = params.linkedResumeId ? resumeDocMemoryCache.get(params.linkedResumeId) : undefined;
+  const bundle = readStoredAuthBundle();
+  const cleanTitle = params.title.trim() || `Cover_Letter_${new Date().toISOString().slice(0, 10)}`;
+  const baseBlank = createBlankResumeDocument({
+    title: cleanTitle,
+    template: params.template || linked?.template || 'classic',
+    fullName: linked?.data.personal.fullName || bundle?.user.name,
+    email: linked?.data.personal.email || bundle?.user.email,
+  });
+
+  const coverData = linked ? structuredClone(linked.data) : baseBlank.data;
+
+  const created = await apiFetchJson<ResumeDocument>('/api/resumes', {
+    method: 'POST',
+    body: {
+      title: cleanTitle,
+      documentKind: resolveDocumentKindFromEntryFile(COVER_LETTER_ENTRY_FILE),
+      linkedResumeId: params.linkedResumeId,
+      template: params.template || linked?.template || 'classic',
+      entryFile: COVER_LETTER_ENTRY_FILE,
+      folders: ['sections'],
+      files: [
+        {
+          path: COVER_LETTER_ENTRY_FILE,
+          content: params.latexSource.replace(/\r\n?/g, '\n'),
+        },
+      ],
+      sectionOrder: linked?.sectionOrder ?? baseBlank.sectionOrder,
+      sectionLabels: linked?.sectionLabels ?? {},
+      data: coverData,
+    },
+  });
+
+  const hydrated = hydrateProjectFiles(created);
+  resumeDocMemoryCache.set(hydrated.id, hydrated);
+  cachedResumeList = cachedResumeList ? [hydrated, ...cachedResumeList] : [hydrated];
+  return hydrated;
+}
+
+export async function createCustomResumeDocInCache(doc: ResumeDocument): Promise<ResumeDocument> {
+  ensureUserCacheScope();
+  const prepared = hydrateProjectFiles(doc);
+  const entryFile = prepared.entryFile || DEFAULT_ENTRY_FILE;
+  const created = await apiFetchJson<ResumeDocument>('/api/resumes', {
+    method: 'POST',
+    body: {
+      id: prepared.id,
+      title: prepared.title,
+      documentKind: resolveDocumentKindFromEntryFile(entryFile),
+      linkedResumeId: prepared.linkedResumeId,
+      parentResumeId: prepared.parentResumeId,
+      tailoredForRole: prepared.tailoredForRole,
+      template: prepared.template,
+      entryFile,
+      folders: prepared.folders ?? ['sections'],
+      files: prepared.files ?? [],
+      sectionOrder: prepared.sectionOrder,
+      sectionLabels: prepared.sectionLabels,
+      data: prepared.data,
+    },
+  });
+
+  const hydrated = hydrateProjectFiles(created);
+  resumeDocMemoryCache.set(hydrated.id, hydrated);
+  cachedResumeList = cachedResumeList
+    ? [hydrated, ...cachedResumeList.filter((d) => d.id !== hydrated.id)]
+    : [hydrated];
+  return hydrated;
+}
+
+export async function createResumeFromServerTemplateInCache(params: {
+  template: ServerTemplateItem;
+  title?: string;
+}): Promise<ResumeDocument> {
+  ensureUserCacheScope();
+  const bundle = readStoredAuthBundle();
+  const tplEntry = params.template.entryFile || DEFAULT_ENTRY_FILE;
+  const tplKind = resolveDocumentKindFromEntryFile(tplEntry);
+  const cleanTitle =
+    params.title?.trim() ||
+    `${params.template.name.replace(/\s+/g, '_')}_${tplKind === 'cover-letter' ? 'Cover_Letter' : 'Resume'}`;
+  const starter = createBlankResumeDocument({
+    title: cleanTitle,
+    template: params.template.id,
+    entryFile: tplEntry,
+    fullName: bundle?.user.name,
+    email: bundle?.user.email,
+  });
+
+  const applied = applyServerTemplateToDocument(
+    starter,
+    params.template,
+    undefined,
+    cleanTitle,
+    { preserveExistingContent: false, enforceSameKind: false },
+  );
+
+  const finalEntry = applied.entryFile || tplEntry;
+  const created = await apiFetchJson<ResumeDocument>('/api/resumes', {
+    method: 'POST',
+    body: {
+      title: applied.title,
+      documentKind: resolveDocumentKindFromEntryFile(finalEntry),
+      template: applied.template,
+      entryFile: finalEntry,
+      folders: applied.folders && applied.folders.length > 0 ? applied.folders : ['sections'],
+      files: applied.files ?? [],
+      sectionOrder: applied.sectionOrder,
+      sectionLabels: applied.sectionLabels,
+      data: applied.data,
+    },
+  });
+
+  const hydrated = hydrateProjectFiles(created);
+  resumeDocMemoryCache.set(hydrated.id, hydrated);
+  cachedResumeList = cachedResumeList ? [hydrated, ...cachedResumeList] : [hydrated];
+  return hydrated;
+}
+
+export async function importLatexZipInCache(file: File): Promise<ResumeDocument> {
+  const userId = ensureUserCacheScope();
+  if (!userId) {
+    const parsedZip = await parseLatexZipFile(file);
+    const starter = createBlankResumeDocument({
+      id: DEFAULT_RESUME_ID,
+      title: parsedZip.title,
+      entryFile: parsedZip.entryFile,
+      template: parsedZip.documentKind === 'cover-letter' ? 'cover-modern' : 'classic',
+    });
+    if (parsedZip.photoDataUrl) {
+      starter.data.personal.photoUrl = parsedZip.photoDataUrl;
+    }
+    starter.documentKind = parsedZip.documentKind;
+    starter.entryFile = parsedZip.entryFile;
+    starter.folders = parsedZip.folders;
+    starter.files = parsedZip.files;
+
+    const merged = resolveProjectSource(parsedZip.files, parsedZip.entryFile);
+    const parsedDoc = parseLatexToResumeDocument(merged, starter);
+    const finalDoc = hydrateProjectFiles({
+      ...parsedDoc,
+      id: DEFAULT_RESUME_ID,
+      title: parsedZip.title,
+      documentKind: parsedZip.documentKind,
+      entryFile: parsedZip.entryFile,
+      folders: parsedZip.folders,
+      files: parsedZip.files,
+      updatedAt: new Date().toISOString(),
+    });
+    resumeDocMemoryCache.set(finalDoc.id, finalDoc);
+    try {
+      sessionStorage.setItem(GUEST_DRAFT_STORAGE_KEY, JSON.stringify(finalDoc));
+    } catch {
+      // Ignore storage failures
+    }
+    return finalDoc;
+  }
+
+  const formData = new FormData();
+  formData.append('file', file);
+  const created = await apiUploadFormData<ResumeDocument>('/api/resumes/import-zip', formData);
+  const hydrated = hydrateProjectFiles(created);
+  const merged = resolveProjectSource(
+    hydrated.files ?? [],
+    hydrated.entryFile || DEFAULT_ENTRY_FILE,
+  );
+  const parsedDoc = parseLatexToResumeDocument(merged, hydrated);
+  const finalDoc: ResumeDocument = {
+    ...hydrated,
+    data: parsedDoc.data,
+  };
+  resumeDocMemoryCache.set(finalDoc.id, finalDoc);
+  cachedResumeList = cachedResumeList
+    ? [finalDoc, ...cachedResumeList.filter((d) => d.id !== finalDoc.id)]
+    : [finalDoc];
+  return finalDoc;
+}
+
+export async function duplicateResumeInCache(sourceId: string): Promise<ResumeDocument> {
+  ensureUserCacheScope();
+  const copyDoc = await apiFetchJson<ResumeDocument>(
+    `/api/resumes/${encodeURIComponent(sourceId)}/duplicate`,
+    { method: 'POST' },
+  );
+  const hydrated = hydrateProjectFiles(copyDoc);
+  resumeDocMemoryCache.set(hydrated.id, hydrated);
+  cachedResumeList = cachedResumeList ? [hydrated, ...cachedResumeList] : [hydrated];
+  return hydrated;
+}
+
+export async function saveResumeVersionInCache(sourceId: string): Promise<ResumeDocument> {
+  ensureUserCacheScope();
+  const versionDoc = await apiFetchJson<ResumeDocument>(
+    `/api/resumes/${encodeURIComponent(sourceId)}/save-version`,
+    { method: 'POST' },
+  );
+  const hydrated = hydrateProjectFiles(versionDoc);
+  resumeDocMemoryCache.set(hydrated.id, hydrated);
+  cachedResumeList = cachedResumeList ? [hydrated, ...cachedResumeList] : [hydrated];
+  return hydrated;
+}
+
+export async function deleteResumeFromCache(resumeId: string): Promise<string[]> {
+  ensureUserCacheScope();
+  const remainingIds = await apiFetchJson<string[]>(
+    `/api/resumes/${encodeURIComponent(resumeId)}`,
+    { method: 'DELETE' },
+  );
+  resumeDocMemoryCache.delete(resumeId);
+  if (cachedResumeList) {
+    cachedResumeList = cachedResumeList.filter((item) => item.id !== resumeId);
+  }
+  return remainingIds;
+}
+
+export async function runLatexCompilation(
+  source: string,
+  entryFile?: string,
+): Promise<LatexCompileResult> {
+  const cleanEntry = entryFile || DEFAULT_ENTRY_FILE;
+  const hashKey = fnv1aHash(`${cleanEntry}\n${source}`);
+  const cached = latexCompileCache.get(hashKey);
+  if (cached) {
+    return cached;
+  }
+
+  const bundle = readStoredAuthBundle();
+  if (!bundle) {
+    const started = performance.now();
+    const diagnostic = validateLatexSource(source);
+    const result: LatexCompileResult = {
+      success: diagnostic === null,
+      durationMs: Math.max(1, Math.round(performance.now() - started)),
+      compiledAt: new Date().toISOString(),
+      diagnostic,
+    };
+    latexCompileCache.set(hashKey, result);
+    return result;
+  }
+
+  const result = await apiFetchJson<LatexCompileResult>('/api/latex/compile', {
+    method: 'POST',
+    body: { source, entryFile: cleanEntry },
+  });
+  latexCompileCache.set(hashKey, result);
+  return result;
+}

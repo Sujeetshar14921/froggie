@@ -1,0 +1,94 @@
+import type { ResumeDocument, SectionId } from '../types/resume';
+import { buildProjectFilesFromResume, DEFAULT_ENTRY_FILE } from '../utils/latexProject';
+
+export const DEFAULT_RESUME_ID = 'draft-resume';
+
+export const DEFAULT_CUSTOM_SECTION_ID = 'custom-section';
+
+export const DEFAULT_SECTION_ORDER: SectionId[] = [
+  'personal',
+  'links',
+  'summary',
+  'education',
+  'experience',
+  'projects',
+  'skills',
+  'certifications',
+  'achievements',
+];
+
+export function createBlankResumeDocument(options?: {
+  id?: string;
+  title?: string;
+  template?: string;
+  entryFile?: string;
+  fullName?: string;
+  email?: string;
+}): ResumeDocument {
+  const baseDoc: ResumeDocument = {
+    id: options?.id?.trim() || DEFAULT_RESUME_ID,
+    title: options?.title?.trim() || 'Untitled_Resume',
+    template: options?.template || 'classic',
+    entryFile: options?.entryFile?.trim() || DEFAULT_ENTRY_FILE,
+    folders: ['sections'],
+    files: [],
+    sectionOrder: [...DEFAULT_SECTION_ORDER],
+    sectionLabels: {},
+    updatedAt: new Date().toISOString(),
+    data: {
+      personal: {
+        fullName: options?.fullName?.trim() || 'Your Name',
+        headline: 'Role / Professional Title',
+        email: options?.email?.trim() || 'you@example.com',
+        phone: '',
+        location: '',
+        photoUrl: '',
+      },
+      links: [],
+      summary:
+        'Summarize your domain expertise, engineering focus, and measurable achievements in 2 concise lines.',
+      education: [
+        {
+          school: 'University / Institute',
+          degree: 'Degree & Major',
+          period: '2022 – 2026',
+          gpa: '',
+        },
+      ],
+      experience: [
+        {
+          role: 'Job Title / Role',
+          company: 'Company Name',
+          period: 'Start – End',
+          bullets:
+            'Describe a concrete technical deliverable and measurable latency, scale, or user impact.',
+        },
+      ],
+      projects: [
+        {
+          name: 'Project Name',
+          stack: 'Tech Stack',
+          link: '',
+          bullets: 'Explain the architecture solved and verifiable engineering outcome.',
+        },
+      ],
+      skills: {
+        languages: '',
+        frameworks: '',
+        tools: '',
+      },
+      certifications: [],
+      achievements: [],
+      custom: [],
+    },
+  };
+
+  const built = buildProjectFilesFromResume(baseDoc);
+  return {
+    ...baseDoc,
+    folders: built.folders,
+    files: built.files,
+  };
+}
+
+export const INITIAL_RESUME_DOCUMENT: ResumeDocument = createBlankResumeDocument();
