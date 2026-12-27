@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '../components/common/Button';
 import { ErrorBoundary } from '../components/common/ErrorBoundary';
+import { UserAvatar } from '../components/common/UserAvatar';
 import { DashboardSidebar } from '../components/dashboard/DashboardSidebar';
 import { DEFAULT_RESUME_ID } from '../constants/initialResume';
 import { clearResumeMemoryCaches } from '../services/resumeStorageService';
@@ -31,7 +32,7 @@ export function SettingsPage() {
   );
 
   useEffect(() => {
-    document.title = 'Froggie — Settings';
+    document.title = 'Settings — Froggie AI Smart Studio';
   }, []);
 
   useEffect(() => {
@@ -171,13 +172,16 @@ export function SettingsPage() {
 
           {/* Account Info Card */}
           <section className="rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
-            <div>
-              <h2 className="font-title text-title-lg">Account</h2>
-              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                {user
-                  ? `${user.name} • ${user.email} (${user.provider})`
-                  : 'Signed out'}
-              </p>
+            <div className="flex items-center gap-3 min-w-0">
+              {user ? <UserAvatar user={user} size="md" /> : null}
+              <div className="min-w-0">
+                <h2 className="font-title text-title-lg">Account</h2>
+                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                  {user
+                    ? `${user.name} • ${user.email} (${user.provider})`
+                    : 'Signed out'}
+                </p>
+              </div>
             </div>
             <Button
               variant="danger"

@@ -11,8 +11,11 @@ import {
 } from '../constants/templates';
 import { applyServerTemplateToDocument } from '../services/templateService';
 import {
+  canApplyTemplateToEntryFile,
   COVER_LETTER_ENTRY_FILE,
   DEFAULT_ENTRY_FILE,
+  getEntryFileBasename,
+  getRequiredEntryFileForKind,
 } from '../utils/latexProject';
 import { useAppDispatch, useAppSelector } from '../store';
 import {
@@ -60,7 +63,7 @@ export function TemplatesPage() {
   const [customTitle, setCustomTitle] = useState('');
 
   useEffect(() => {
-    document.title = 'Froggie — Resume & Cover Letter Templates';
+    document.title = 'Templates — Froggie AI Smart Studio';
   }, []);
 
   const allResumes = useMemo(
@@ -79,9 +82,9 @@ export function TemplatesPage() {
     return targetResumeDoc ?? allResumes.find((r) => r.id === targetResumeId) ?? present;
   }, [targetResumeId, present, targetResumeDoc, allResumes]);
 
-  const editorDocKind: DocumentKind | null = isFromEditor
-    ? resolveResumeDocumentKind(editorDoc)
-    : null;
+  const rawEditorKind = isFromEditor ? resolveResumeDocumentKind(editorDoc) : null;
+  const editorDocKind: DocumentKind | null =
+    rawEditorKind === 'resume' || rawEditorKind === 'cover-letter' ? rawEditorKind : null;
 
   const handleQuickNewBlank = async () => {
     const firstName = (user?.name ?? 'User').split(' ')[0] || 'Resume';
@@ -104,8 +107,25 @@ export function TemplatesPage() {
     const defaultEntryForKind =
       tplKind === 'cover-letter' ? COVER_LETTER_ENTRY_FILE : DEFAULT_ENTRY_FILE;
 
-    if (isFromEditor && targetResumeId && editorDocKind) {
-      if (tplKind !== editorDocKind) {
+    if (isFromEditor && targetResumeId) {
+      const sourceDoc = present.id === targetResumeId ? present : editorDoc;
+      const sourceEntry = sourceDoc.entryFile || DEFAULT_ENTRY_FILE;
+      const entryBase = getEntryFileBasename(sourceEntry);
+      if (!canApplyTemplateToEntryFile(sourceEntry, tplKind)) {
+        const requiredEntry = getRequiredEntryFileForKind(tplKind);
+        dispatch(
+          showToast({
+            message:
+              tplKind === 'cover-letter'
+                ? `Main file "${entryBase}" hai — Cover Letter template apply karne ke liye main file ka naam "${requiredEntry}" hona mandatory hai.`
+                : `Main file "${entryBase}" hai — Resume template apply karne ke liye main file ka naam "${requiredEntry}" hona mandatory hai.`,
+            variant: 'warning',
+          }),
+        );
+        return;
+      }
+
+      if (editorDocKind && tplKind !== editorDocKind) {
         dispatch(
           showToast({
             message:
@@ -118,7 +138,6 @@ export function TemplatesPage() {
         return;
       }
 
-      const sourceDoc = present.id === targetResumeId ? present : editorDoc;
       const updatedDoc = applyServerTemplateToDocument(sourceDoc, tpl);
       const targetEntry = updatedDoc.entryFile || tpl.entryFile?.trim() || defaultEntryForKind;
 
@@ -273,6 +292,7 @@ export function TemplatesPage() {
             activeTemplate={isFromEditor ? editorDoc.template : null}
             initialKind={editorDocKind ?? initialKind}
             restrictedToKind={editorDocKind}
+            strictEntryFile={isFromEditor ? (editorDoc.entryFile || DEFAULT_ENTRY_FILE) : null}
             isLoading={isTemplatesLoading}
             isSubmitting={isCreating || isCreatingFromTemplate || isSaving}
             onSelectTemplate={(tpl) => void handleSelectTemplate(tpl)}

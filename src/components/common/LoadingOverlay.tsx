@@ -1,5 +1,71 @@
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { FrogMascot } from './FrogMascot';
+
+export const MIN_LOADING_DURATION_MS = 2000;
+
 interface LoadingOverlayProps {
   message: string;
+}
+
+function FrogLoader({ message }: LoadingOverlayProps) {
+  return (
+    <div className="flex flex-col items-center gap-3">
+      <FrogMascot className="w-44" />
+      <span className="font-label text-label-lg font-semibold text-light-on-surface dark:text-dark-on-surface">
+        {message}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * Ensures any loading indicator stays visible for at least `minDurationMs` (default 2s)
+ * once it activates, so the jumping mascot animation plays smoothly without flickering.
+ */
+export function useMinimumLoading(
+  isLoading: boolean,
+  minDurationMs = MIN_LOADING_DURATION_MS,
+): boolean {
+  const [holding, setHolding] = useState(isLoading);
+  const startedAtRef = useRef<number | null>(isLoading ? Date.now() : null);
+
+  useEffect(() => {
+    if (isLoading) {
+      if (startedAtRef.current === null) {
+        startedAtRef.current = Date.now();
+      }
+      setHolding(true);
+      return;
+    }
+
+    if (startedAtRef.current === null) {
+      setHolding(false);
+      return;
+    }
+
+    const remaining = minDurationMs - (Date.now() - startedAtRef.current);
+    if (remaining <= 0) {
+      startedAtRef.current = null;
+      setHolding(false);
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      startedAtRef.current = null;
+      setHolding(false);
+    }, remaining);
+
+    return () => window.clearTimeout(timer);
+  }, [isLoading, minDurationMs]);
+
+  return isLoading || holding;
 }
 
 export function LoadingOverlay({ message }: LoadingOverlayProps) {
@@ -7,28 +73,95 @@ export function LoadingOverlay({ message }: LoadingOverlayProps) {
     <div
       role="status"
       aria-live="polite"
-      className="absolute inset-0 z-20 bg-light-surface/80 dark:bg-dark-surface/80 flex flex-col items-center justify-center gap-gutter-md"
+      className="absolute inset-0 z-20 bg-light-surface/85 dark:bg-dark-surface/85 backdrop-blur-sm flex items-center justify-center"
     >
-      <div className="w-8 h-8 rounded-full border-2 border-light-primary dark:border-dark-primary border-t-transparent animate-spin" />
-      <span className="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface">
-        {message}
-      </span>
+      <FrogLoader message={message} />
     </div>
   );
 }
 
-export function WorkspaceSkeleton() {
+export function WorkspaceSkeleton({
+  message = 'Aapka workspace khul raha hai...',
+  fullscreen = true,
+}: {
+  message?: string;
+  fullscreen?: boolean;
+}) {
   return (
-    <div className="min-h-screen flex flex-col bg-light-surface dark:bg-dark-surface animate-pulse">
-      <div className="h-14 border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low px-gutter-lg flex items-center justify-between">
-        <div className="w-48 h-6 rounded bg-light-surface-container-high dark:bg-dark-surface-container-high" />
-        <div className="w-56 h-7 rounded bg-light-surface-container-high dark:bg-dark-surface-container-high" />
-      </div>
-      <div className="flex-1 flex p-gutter-lg gap-gutter-lg">
-        <div className="hidden lg:block w-60 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low" />
-        <div className="flex-1 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low" />
-        <div className="hidden lg:block w-[44%] rounded-lg bg-light-surface-container dark:bg-dark-surface-container" />
-      </div>
+    <div
+      role="status"
+      aria-live="polite"
+      className={`${
+        fullscreen ? 'min-h-screen' : 'min-h-[240px] h-full w-full rounded-xl'
+      } flex items-center justify-center bg-light-surface dark:bg-dark-surface`}
+    >
+      <FrogLoader message={message} />
+    </div>
+  );
+}
+
+function FallbackMountSignal({ onMount }: { onMount: () => void }) {
+  useEffect(() => {
+    onMount();
+  }, [onMount]);
+  return null;
+}
+
+export function MinDurationSuspense({
+  minDurationMs = MIN_LOADING_DURATION_MS,
+  fullscreen = true,
+  children,
+}: {
+  minDurationMs?: number;
+  fullscreen?: boolean;
+  children: ReactNode;
+}) {
+  const [holdVisible, setHoldVisible] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  const handleFallbackMount = useCallback(() => {
+    setHoldVisible(true);
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+    }
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      setHoldVisible(false);
+    }, minDurationMs);
+  }, [minDurationMs]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  return (
+    <div className={fullscreen ? 'relative flex-1 flex flex-col min-h-0' : 'relative min-h-[240px]'}>
+      <Suspense
+        fallback={
+          <>
+            <FallbackMountSignal onMount={handleFallbackMount} />
+            <WorkspaceSkeleton fullscreen={fullscreen} />
+          </>
+        }
+      >
+        {children}
+      </Suspense>
+
+      {holdVisible ? (
+        <div
+          className={
+            fullscreen
+              ? 'fixed inset-0 z-40'
+              : 'absolute inset-0 z-30 flex items-center justify-center bg-light-surface dark:bg-dark-surface'
+          }
+        >
+          <WorkspaceSkeleton fullscreen={fullscreen} />
+        </div>
+      ) : null}
     </div>
   );
 }

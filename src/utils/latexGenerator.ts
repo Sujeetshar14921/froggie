@@ -32,7 +32,12 @@ export function stripLatexComments(source: string): string {
     .map((line) => {
       for (let i = 0; i < line.length; i += 1) {
         if (line[i] === '%' && !isEscapedAt(line, i)) {
-          return line.slice(0, i);
+          // Do not strip percent-encoding like %20 inside \href{...}, \url{...}, or \nolinkurl{...}
+          const prefix = line.slice(0, i);
+          if (/\\(?:href|url|nolinkurl)(?:\[[^\]]*\])?\{[^}]*$/.test(prefix)) {
+            continue;
+          }
+          return prefix;
         }
       }
       return line;
@@ -131,6 +136,54 @@ function replaceBalancedCommands(
 
   output += input.slice(lastIndex);
   return output;
+}
+
+const ENV_WITH_REQUIRED_SPEC_ARGS = new Set([
+  'tabular',
+  'tabular*',
+  'tabularx',
+  'longtable',
+  'array',
+  'minipage',
+  'paracol',
+  'multicols',
+  'tcolorbox',
+  'adjustbox',
+]);
+
+/**
+ * Strips `\begin{env}[opt]{arg1}[opt]{arg2}` tags using brace-balanced scanning so
+ * nested-brace column specs like `{@{}Xr@{}}` or `{@{\extracolsep{\fill}}lr}` never leak.
+ */
+export function stripEnvironmentBeginTags(source: string, replacement = ' '): string {
+  const rx = /\\begin\{([^}]+)\}/g;
+  let out = '';
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = rx.exec(source)) !== null) {
+    if (match.index > 0 && isEscapedAt(source, match.index)) continue;
+    const envName = match[1].trim();
+    let cursor = skipOptionalBracketArg(source, rx.lastIndex);
+    if (ENV_WITH_REQUIRED_SPEC_ARGS.has(envName)) {
+      const arg1 = readBracedArg(source, cursor, false);
+      if (arg1) {
+        cursor = skipOptionalBracketArg(source, arg1.nextIndex);
+        if (envName === 'tabular*' || envName === 'tabularx') {
+          const arg2 = readBracedArg(source, cursor, false);
+          if (arg2) {
+            cursor = arg2.nextIndex;
+          }
+        }
+      }
+    }
+    out += source.slice(lastIndex, match.index) + replacement;
+    lastIndex = cursor;
+    rx.lastIndex = cursor;
+  }
+
+  out += source.slice(lastIndex);
+  return out;
 }
 
 const WRAPPER_TEXT_COMMANDS = [
@@ -255,13 +308,13 @@ export function cleanLatexText(raw: string, preserveNewlines = false): string {
     text = replaceBalancedCommands(text, ['cventry'], 6, (args) =>
       args.filter((a) => a.trim()).join(' — '),
     );
+    text = replaceBalancedCommands(text, ['multicolumn'], 3, ([, , content]) => content);
     text = replaceBalancedCommands(text, DISCARD_SINGLE_ARG_COMMANDS, 1, () => '');
     text = replaceBalancedCommands(text, WRAPPER_TEXT_COMMANDS, 1, ([inner]) => inner);
     if (text === before) break;
   }
 
-  text = text
-    .replace(/\\begin\{[^}]*\}(?:\[[^\]]*\])?(?:\{[^}]*\})?/g, ' ')
+  text = stripEnvironmentBeginTags(text, ' ')
     .replace(/\\end\{[^}]*\}/g, ' ')
     .replace(/\$\s*\\bullet\s*\$|\\textbullet(?![a-zA-Z])|\\bullet(?![a-zA-Z])/g, '•')
     .replace(/\$\s*\|\s*\$|\\textbar(?![a-zA-Z])/g, '|')
@@ -558,9 +611,22 @@ export function validateLatexSource(source: string): LatexDiagnostic | null {
     }
 
     for (let c = 0; c < line.length; c += 1) {
+      if (line.startsWith('\\verb', c) && c + 5 < line.length && !/[a-zA-Z]/.test(line[c + 5])) {
+        const delim = line[c + 5];
+        const endVerb = line.indexOf(delim, c + 6);
+        if (endVerb > c + 5) {
+          c = endVerb;
+          continue;
+        }
+      }
       const ch = line[c];
       if (isEscapedAt(line, c)) continue;
-      if (ch === '%') break; // Ignore LaTeX comments when validating braces
+      if (ch === '%') {
+        if (/\\(?:href|url|nolinkurl)(?:\[[^\]]*\])?\{[^}]*$/.test(line.slice(0, c))) {
+          continue;
+        }
+        break; // Ignore LaTeX comments when validating braces
+      }
       if (ch === '{') {
         openStack.push({ line: i + 1, context: line.trim() });
       } else if (ch === '}') {
@@ -945,16 +1011,25 @@ export function extractBulletLines(rawBlock: string): string[] {
 }
 
 export function extractSubheadings(rawContent: string): ExtractedSubheading[] {
-  const subRegex = /\\(resumeSubheading|resumeProjectHeading|cventry)(?![a-zA-Z])/g;
+  const subRegex = /\\(resumeSubheading|resumeProjectHeading|datedsubsection|datedline|cventry)(?![a-zA-Z])/g;
   const hits: Array<{ kind: ExtractedSubheading['kind']; cmdStart: number; args: string[]; nextIndex: number }> = [];
   let match: RegExpExecArray | null;
 
   while ((match = subRegex.exec(rawContent)) !== null) {
     if (isEscapedAt(rawContent, match.index)) continue;
     const cmd = match[1];
-    const argCount = cmd === 'resumeProjectHeading' ? 2 : cmd === 'cventry' ? 6 : 4;
+    const argCount =
+      cmd === 'resumeProjectHeading' || cmd === 'datedsubsection' || cmd === 'datedline'
+        ? 2
+        : cmd === 'cventry'
+          ? 6
+          : 4;
     const kind: ExtractedSubheading['kind'] =
-      cmd === 'resumeProjectHeading' ? 'project2' : cmd === 'cventry' ? 'cventry6' : 'subheading4';
+      cmd === 'resumeProjectHeading' || cmd === 'datedsubsection' || cmd === 'datedline'
+        ? 'project2'
+        : cmd === 'cventry'
+          ? 'cventry6'
+          : 'subheading4';
     const chain = readCommandChainArgs(rawContent, subRegex.lastIndex, argCount);
     if (!chain) continue;
     hits.push({
@@ -1028,12 +1103,25 @@ function parseHeaderSection(
   const cleanedHeaderRaw = stripLatexComments(headerRaw);
   const { links: hrefLinks, mailto, tel } = extractLinksFromLatex(cleanedHeaderRaw);
 
-  // Extract explicit \name{...} or bold/large title from top block
+  // Extract explicit \name{First}{Last} / \firstname + \familyname / bold title from top or preamble metadata
   const nameCmdMatch = cleanedHeaderRaw.match(/\\name(?:\[[^\]]*\])?/);
   let extractedName = '';
   if (nameCmdMatch && nameCmdMatch.index !== undefined) {
-    const arg = readBracedArg(cleanedHeaderRaw, nameCmdMatch.index + nameCmdMatch[0].length);
-    if (arg) extractedName = cleanLatexText(arg.value);
+    const arg1 = readBracedArg(cleanedHeaderRaw, nameCmdMatch.index + nameCmdMatch[0].length);
+    if (arg1) {
+      const arg2 = readBracedArg(cleanedHeaderRaw, arg1.nextIndex, false);
+      extractedName = [cleanLatexText(arg1.value), arg2 ? cleanLatexText(arg2.value) : '']
+        .filter(Boolean)
+        .join(' ');
+    }
+  } else {
+    const firstM = cleanedHeaderRaw.match(/\\firstname\{([^}]*)\}/);
+    const lastM = cleanedHeaderRaw.match(/\\familyname\{([^}]*)\}/);
+    if (firstM || lastM) {
+      extractedName = [firstM ? cleanLatexText(firstM[1]) : '', lastM ? cleanLatexText(lastM[1]) : '']
+        .filter(Boolean)
+        .join(' ');
+    }
   }
 
   // Strip wrapper commands to inspect visual lines cleanly
@@ -1501,9 +1589,18 @@ export function parseLatexToResumeDocument(
   }
 
   const { headerRaw, sections } = extractSectionsFromBody(body, preambleRaw);
-  parseHeaderSection(headerRaw, doc, fallbackDoc);
+  const metadataCommands = (preambleRaw.match(/\\(?:name|firstname|familyname|title|tagline|position|email|phone|mobile|address|homepage|social)(?:\[[^\]]*\])*(?:\{[^}]*\}){1,3}/g) ?? []).join('\n');
+  parseHeaderSection(
+    metadataCommands ? `${metadataCommands}\n${headerRaw}` : headerRaw,
+    doc,
+    fallbackDoc,
+  );
 
   if (sections.length === 0) {
+    const fallbackText = cleanLatexText(body.replace(/\\makecv(?:title|header)|\\maketitle/g, ''), true);
+    if (fallbackText) {
+      doc.data.summary = fallbackText.slice(0, 600);
+    }
     return doc;
   }
 

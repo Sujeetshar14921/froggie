@@ -1,6 +1,6 @@
 import type { LatexIssueItem } from '../types/ai';
 import type { LatexDiagnostic, ProjectFile } from '../types/resume';
-import { normalizeProjectPath } from './latexProject';
+import { isProjectImageFile, normalizeProjectPath } from './latexProject';
 
 function isEscaped(line: string, index: number): boolean {
   let slashCount = 0;
@@ -10,16 +10,22 @@ function isEscaped(line: string, index: number): boolean {
   return slashCount % 2 === 1;
 }
 
+function isPercentInsideUrlArg(prefix: string): boolean {
+  return /\\(?:href|url|nolinkurl)(?:\[[^\]]*\])?\{[^}]*$/.test(prefix);
+}
+
 function stripLineComment(line: string): string {
   for (let i = 0; i < line.length; i += 1) {
     if (line[i] === '%' && !isEscaped(line, i)) {
-      return line.slice(0, i);
+      const prefix = line.slice(0, i);
+      if (isPercentInsideUrlArg(prefix)) continue;
+      return prefix;
     }
   }
   return line;
 }
 
-const SKIP_PERCENT_WARNING_COMMANDS = /^%|^\\url\{|^\\href\{/;
+const SKIP_PERCENT_WARNING_LINE = /^%|\\(?:url|href|nolinkurl)\{/;
 
 /**
  * Scans an active `.tex` buffer in real time for common LaTeX typing mistakes
@@ -30,34 +36,83 @@ export function scanLatexFileIssues(
   filePath: string,
   isEntryFile: boolean,
 ): LatexIssueItem[] {
+  if (isProjectImageFile({ path: filePath, content: rawSource })) return [];
+  if (/\.(cls|sty|def|cfg|bib|bst|lco|ldf)$/i.test(filePath)) return [];
+
   const source = rawSource.replace(/\r\n?/g, '\n');
   if (!source.trim()) return [];
 
   const lines = source.split('\n');
+  const hasBeginDoc = lines.some((l) => /\\begin\{document\}/.test(stripLineComment(l)));
+  const startLine = hasBeginDoc
+    ? Math.max(0, lines.findIndex((l) => /\\begin\{document\}/.test(stripLineComment(l))))
+    : 0;
+
   const issues: LatexIssueItem[] = [];
   const braceStack: Array<{ line: number; col: number; context: string }> = [];
   const envStack: Array<{ name: string; line: number }> = [];
   let inTabularEnv = false;
+  let skippedBlock: 'iffalse' | 'verbatim' | 'comment' | null = null;
 
-  for (let i = 0; i < lines.length; i += 1) {
+  for (let i = startLine; i < lines.length; i += 1) {
     const line = lines[i];
     const trimmed = line.trim();
     const clean = stripLineComment(line);
 
-    if (/\\begin\{(?:tabular|tabular\*|tabularx|array|align\*?)\}/.test(clean)) {
+    if (skippedBlock === 'iffalse') {
+      if (/\\fi(?![a-zA-Z])/.test(clean)) skippedBlock = null;
+      continue;
+    }
+    if (skippedBlock === 'verbatim') {
+      if (/\\end\{verbatim\*?\}/.test(clean)) skippedBlock = null;
+      continue;
+    }
+    if (skippedBlock === 'comment') {
+      if (/\\end\{comment\}/.test(clean)) skippedBlock = null;
+      continue;
+    }
+
+    if (/^\s*\\iffalse(?![a-zA-Z])/.test(clean) && !/\\fi(?![a-zA-Z])/.test(clean)) {
+      skippedBlock = 'iffalse';
+      continue;
+    }
+    if (/\\begin\{verbatim\*?\}/.test(clean) && !/\\end\{verbatim\*?\}/.test(clean)) {
+      skippedBlock = 'verbatim';
+      continue;
+    }
+    if (/\\begin\{comment\}/.test(clean) && !/\\end\{comment\}/.test(clean)) {
+      skippedBlock = 'comment';
+      continue;
+    }
+
+    if (
+      /\\begin\{(?:tabular\*?|tabularx|longtable|array|align\*?|matrix|pmatrix|bmatrix|vmatrix|cases|split|gather|eqnarray|IEEEeqnarray|flalign)\}/.test(
+        clean,
+      )
+    ) {
       inTabularEnv = true;
     }
 
-    // Check unbalanced braces per line (only after document body if entry file contains preamble hacks)
+    // Check unbalanced braces per line (skipping inline \verb|...| and URLs with % encoding)
     for (let c = 0; c < line.length; c += 1) {
+      if (line.startsWith('\\verb', c) && c + 5 < line.length && !/[a-zA-Z]/.test(line[c + 5])) {
+        const delim = line[c + 5];
+        const endVerb = line.indexOf(delim, c + 6);
+        if (endVerb > c + 5) {
+          c = endVerb;
+          continue;
+        }
+      }
+
       const ch = line[c];
       if (isEscaped(line, c)) continue;
       if (ch === '%') {
-        // Common resume LaTeX mistake: writing "40%" instead of "40\%" truncates the rest of the line as a comment!
+        const insideHrefOrUrl = isPercentInsideUrlArg(line.slice(0, c));
+        if (insideHrefOrUrl) continue;
         if (
           c > 0 &&
           /\d/.test(line[c - 1]) &&
-          !SKIP_PERCENT_WARNING_COMMANDS.test(trimmed) &&
+          !SKIP_PERCENT_WARNING_LINE.test(trimmed) &&
           issues.length < 8
         ) {
           issues.push({
@@ -133,8 +188,14 @@ export function scanLatexFileIssues(
       }
     }
 
-    // Detect unescaped '&' in regular prose/headings outside tables
-    if (!inTabularEnv && !/\\(href|url|begin|end)\{/.test(clean) && issues.length < 8) {
+    // Detect unescaped '&' outside tables / macro definitions
+    if (
+      !inTabularEnv &&
+      !/\\(?:href|url|nolinkurl|begin|end|newcommand|renewcommand|providecommand|def)\b/.test(
+        clean,
+      ) &&
+      issues.length < 8
+    ) {
       for (let c = 0; c < clean.length; c += 1) {
         if (clean[c] === '&' && !isEscaped(clean, c)) {
           issues.push({
@@ -152,7 +213,11 @@ export function scanLatexFileIssues(
       }
     }
 
-    if (/\\end\{(?:tabular|tabular\*|tabularx|array|align\*?)\}/.test(clean)) {
+    if (
+      /\\end\{(?:tabular\*?|tabularx|longtable|array|align\*?|matrix|pmatrix|bmatrix|vmatrix|cases|split|gather|eqnarray|IEEEeqnarray|flalign)\}/.test(
+        clean,
+      )
+    ) {
       inTabularEnv = false;
     }
   }

@@ -41,7 +41,6 @@ import type {
   InterviewSessionSummary,
   InterviewTranscriptEntry,
   InterviewTurnChannel,
-  PreparedInterviewPlan,
   ProctorEventItem,
 } from '../types/interviewer';
 import { cn } from '../utils/cn';
@@ -94,15 +93,11 @@ export function AiInterviewerPage() {
     () => resumes[0]?.id ?? DEFAULT_RESUME_ID,
   );
   const [uploadedFile, setUploadedFile] = useState<UploadedResumeState | null>(null);
-  const [pastedResumeText, setPastedResumeText] = useState<string>('');
-  const [targetRole, setTargetRole] = useState('Software Engineer (SDE)');
-  const [difficulty, setDifficulty] = useState<InterviewDifficulty>('mid');
-  const [channelMode, setChannelMode] = useState<InterviewChannelMode>('voice-video');
-  const [proctoringEnabled, setProctoringEnabled] = useState(true);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
-  // Parsed & Prepared AI Plan (Gates Start Interview Button)
-  const [preparedPlan, setPreparedPlan] = useState<PreparedInterviewPlan | null>(null);
+  const defaultDifficulty: InterviewDifficulty = 'mid';
+  const defaultChannelMode: InterviewChannelMode = 'voice-video';
+  const defaultProctoringEnabled = true;
 
   // Live Session State
   const [phase, setPhase] = useState<InterviewPhase>('ready');
@@ -131,12 +126,6 @@ export function AiInterviewerPage() {
   );
 
   const activeResumeContext = useMemo(() => {
-    if (sourceTab === 'paste') {
-      return {
-        title: 'Pasted Resume',
-        corpus: pastedResumeText.trim(),
-      };
-    }
     if (sourceTab === 'upload' && uploadedFile) {
       return {
         title: uploadedFile.fileName,
@@ -150,7 +139,7 @@ export function AiInterviewerPage() {
       };
     }
     return { title: 'Selected Resume', corpus: '' };
-  }, [sourceTab, uploadedFile, pastedResumeText, activeSourceDoc]);
+  }, [sourceTab, uploadedFile, activeSourceDoc]);
 
   const hasResumeContent = activeResumeContext.corpus.length >= 20;
 
@@ -161,7 +150,7 @@ export function AiInterviewerPage() {
   }, [savedResumes, selectedResumeId]);
 
   useEffect(() => {
-    document.title = 'Froggie — AI Interviewer';
+    document.title = 'AI Interviewer — Froggie AI Smart Studio';
   }, []);
 
   useEffect(() => {
@@ -188,9 +177,9 @@ export function AiInterviewerPage() {
 
   const media = useInterviewerMedia({
     sessionActive: phase === 'live',
-    proctoringEnabled: phase === 'live' ? Boolean(sessionConfig?.proctoringEnabled) : proctoringEnabled,
+    proctoringEnabled: phase === 'live' ? Boolean(sessionConfig?.proctoringEnabled) : defaultProctoringEnabled,
     voiceConversationEnabled:
-      phase === 'live' ? sessionConfig?.channelMode !== 'text' : channelMode !== 'text',
+      phase === 'live' ? sessionConfig?.channelMode !== 'text' : true,
     isBusyThinking: isEvaluating || isSavingSession || isGeneratingQuestions,
     onFinalSpokenAnswer: (spoken) => {
       void submitCandidateTurnRef.current(spoken, 'voice', false);
@@ -221,16 +210,10 @@ export function AiInterviewerPage() {
     }
   }, [phase, sessionConfig, transcript, media]);
 
-  const invalidatePreparedPlan = useCallback(() => {
-    setPreparedPlan(null);
-    setSessionError(null);
-  }, []);
-
   const handleLanguageChange = (nextCode: InterviewerLangCode) => {
     media.setLang(nextCode);
-    if (phase === 'ready') {
-      setPreparedPlan(null);
-    } else if (sessionConfig) {
+    setSessionError(null);
+    if (phase === 'live' && sessionConfig) {
       const nextMeta = getInterviewLanguageMeta(nextCode);
       setSessionConfig({
         ...sessionConfig,
@@ -247,7 +230,6 @@ export function AiInterviewerPage() {
 
   const handleUploadResumeFile = async (file: File) => {
     setSessionError(null);
-    setPreparedPlan(null);
     try {
       const parsed = await parseUpload(file).unwrap();
       setUploadedFile(parsed);
@@ -263,22 +245,25 @@ export function AiInterviewerPage() {
     }
   };
 
-  const handlePrepareInterview = useCallback(async () => {
+  const handleStartInterview = useCallback(async () => {
     setSessionError(null);
     if (!hasResumeContent) {
-      setSessionError('Please select a saved resume, upload a file, or paste your resume first.');
+      setSessionError('Please select a saved resume or upload a resume file first.');
       return;
     }
 
     const langMeta = getInterviewLanguageMeta(media.lang);
-    const effectiveRole = targetRole.trim() || 'Software Engineer';
+    const inferredRole =
+      sourceTab === 'saved' && activeSourceDoc?.data.personal.headline?.trim()
+        ? activeSourceDoc.data.personal.headline.trim()
+        : 'Software Engineer';
 
     try {
       const plan = await generateQuestions({
         resumeTitle: activeResumeContext.title,
         resumeCorpus: activeResumeContext.corpus,
-        targetRole: effectiveRole,
-        difficulty,
+        targetRole: inferredRole,
+        difficulty: defaultDifficulty,
         language: langMeta.code,
         languageLabel: langMeta.promptLanguageName,
         model: selectedModel,
@@ -289,88 +274,63 @@ export function AiInterviewerPage() {
         return;
       }
 
-      setPreparedPlan(plan);
-      dispatch(
-        showToast({
-          message: 'Resume parsed & questions ready — click Start Interview to begin!',
-          variant: 'success',
-        }),
-      );
+      const nextConfig: ActiveSessionConfig = {
+        resumeTitle: activeResumeContext.title,
+        resumeCorpus: activeResumeContext.corpus,
+        targetRole: plan.resumeProfile.headline?.trim() || inferredRole,
+        difficulty: defaultDifficulty,
+        channelMode: defaultChannelMode,
+        proctoringEnabled: defaultProctoringEnabled,
+        language: langMeta.code,
+        languageLabel: langMeta.promptLanguageName,
+      };
+
+      media.resetProctorTelemetry();
+
+      const firstQ = plan.questions[0];
+      const openingCombinedText = `${plan.openingGreeting}\n\n${firstQ.prompt}`;
+
+      setSessionConfig(nextConfig);
+      setQuestions(plan.questions);
+      setCurrentIdx(0);
+      setQuestionState('awaiting-answer');
+      setShowKeyHints(false);
+      setLatestFollowUp(null);
+      setQuestionScores({});
+      setCoachedQuestionIds({});
+      setWeakTopics([]);
+      setAnswerDraft('');
+      setPasteNotice(null);
+      setSessionError(null);
+      setCompletedSummary(null);
+      lastSpokenEntryIdRef.current = '';
+
+      setTranscript([
+        {
+          id: createTurnId('q'),
+          questionId: firstQ.id,
+          speaker: 'interviewer',
+          channel: 'voice',
+          text: openingCombinedText,
+          timestamp: new Date().toISOString(),
+          feedbackNote: openingCombinedText,
+        },
+      ]);
+      setPhase('live');
     } catch (err) {
-      setPreparedPlan(null);
       setSessionError(
-        err instanceof Error ? err.message : 'Unable to prepare AI interview right now.',
+        err instanceof Error ? err.message : 'Unable to start AI interview right now.',
       );
     }
   }, [
     hasResumeContent,
-    media.lang,
-    targetRole,
+    media,
+    sourceTab,
+    activeSourceDoc,
     generateQuestions,
     activeResumeContext.title,
     activeResumeContext.corpus,
-    difficulty,
     selectedModel,
-    dispatch,
-  ]);
-
-  const handleStartPreparedInterview = useCallback(() => {
-    if (!preparedPlan || preparedPlan.questions.length === 0) return;
-
-    const langMeta = getInterviewLanguageMeta(media.lang);
-    const nextConfig: ActiveSessionConfig = {
-      resumeTitle: activeResumeContext.title,
-      resumeCorpus: activeResumeContext.corpus,
-      targetRole: targetRole.trim() || preparedPlan.resumeProfile.headline || 'Software Engineer',
-      difficulty,
-      channelMode,
-      proctoringEnabled,
-      language: langMeta.code,
-      languageLabel: langMeta.promptLanguageName,
-    };
-
-    media.resetProctorTelemetry();
-
-    const firstQ = preparedPlan.questions[0];
-    const aiChannel: InterviewTurnChannel = channelMode === 'voice-video' ? 'voice' : 'text';
-    const openingCombinedText = `${preparedPlan.openingGreeting}\n\n${firstQ.prompt}`;
-
-    setSessionConfig(nextConfig);
-    setQuestions(preparedPlan.questions);
-    setCurrentIdx(0);
-    setQuestionState('awaiting-answer');
-    setShowKeyHints(false);
-    setLatestFollowUp(null);
-    setQuestionScores({});
-    setCoachedQuestionIds({});
-    setWeakTopics([]);
-    setAnswerDraft('');
-    setPasteNotice(null);
-    setSessionError(null);
-    setCompletedSummary(null);
-    lastSpokenEntryIdRef.current = '';
-
-    setTranscript([
-      {
-        id: createTurnId('q'),
-        questionId: firstQ.id,
-        speaker: 'interviewer',
-        channel: aiChannel,
-        text: openingCombinedText,
-        timestamp: new Date().toISOString(),
-        feedbackNote: openingCombinedText,
-      },
-    ]);
-    setPhase('live');
-  }, [
-    preparedPlan,
-    media,
-    activeResumeContext.title,
-    activeResumeContext.corpus,
-    targetRole,
-    difficulty,
-    channelMode,
-    proctoringEnabled,
   ]);
 
   const advanceToNextQuestion = useCallback(() => {
@@ -629,9 +589,7 @@ export function AiInterviewerPage() {
           ? 'Speaking...'
           : phase === 'live'
             ? 'Your Turn'
-            : preparedPlan
-              ? 'Ready to Start'
-              : 'Setup Mode';
+            : 'Ready';
 
   return (
     <div className="min-h-screen w-full bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface flex">
@@ -651,7 +609,7 @@ export function AiInterviewerPage() {
         <header
           className={cn(
             'flex flex-wrap items-center justify-between gap-3 py-1',
-            phase !== 'completed' && 'lg:pr-64',
+            phase !== 'completed' && 'pr-[248px] sm:pr-64',
           )}
         >
           <div className="flex items-center gap-2.5 min-w-0">
@@ -703,9 +661,9 @@ export function AiInterviewerPage() {
 
         {/* Top-Right Camera & Motion Proctor HUD */}
         {phase !== 'completed' && (
-          <div className="w-full max-w-[260px] ml-auto lg:ml-0 lg:absolute lg:top-4 lg:right-6 z-20 lg:w-60">
+          <div className="fixed top-2 right-2 z-40 w-[236px] sm:w-60">
             <ProctorCameraPanel
-              proctoringEnabled={proctoringEnabled}
+              proctoringEnabled={phase === 'live' ? Boolean(sessionConfig?.proctoringEnabled) : defaultProctoringEnabled}
               cameraStatus={media.cameraStatus}
               cameraError={media.cameraError}
               cameraVisibilityOk={media.cameraVisibilityOk}
@@ -735,15 +693,17 @@ export function AiInterviewerPage() {
 
         <ErrorBoundary title="AI Interviewer module encountered an error">
           {phase === 'ready' ? (
-            <div className="flex-1 min-h-0 flex flex-col max-w-2xl w-full mx-auto gap-4 py-2 justify-center lg:pr-12">
-              <div className="flex flex-col items-center text-center gap-2">
+            <div className="flex-1 min-h-0 flex flex-col max-w-4xl w-full mx-auto gap-4 py-2 justify-center">
+              <div className="flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-3.5 text-center sm:text-left lg:pr-56 2xl:pr-0">
                 <AiAnimatedOrb state={orbState} size="md" />
-                <h2 className="font-headline text-headline-sm sm:text-headline-md text-light-on-surface dark:text-dark-on-surface">
-                  Configure Your Resume-Based AI Interview
-                </h2>
-                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant max-w-lg">
-                  Select or upload your resume, choose any interview language, let AI parse your profile &amp; build questions, then hit <strong>Start Interview</strong>.
-                </p>
+                <div className="flex flex-col gap-0.5">
+                  <h2 className="font-headline text-headline-sm sm:text-headline-md text-light-on-surface dark:text-dark-on-surface">
+                    Start Your Resume-Based AI Interview
+                  </h2>
+                  <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    Select or upload your resume, choose your language, and click <strong>Start Interview</strong>.
+                  </p>
+                </div>
               </div>
 
               <InterviewSetupLobby
@@ -751,46 +711,25 @@ export function AiInterviewerPage() {
                 sourceTab={sourceTab}
                 onChangeSourceTab={(tab) => {
                   setSourceTab(tab);
-                  invalidatePreparedPlan();
+                  setSessionError(null);
                 }}
                 selectedResumeId={selectedResumeId}
                 onSelectSavedResume={(id) => {
                   setSelectedResumeId(id);
-                  invalidatePreparedPlan();
+                  setSessionError(null);
                 }}
                 uploadedFile={uploadedFile}
                 onUploadResumeFile={(f) => void handleUploadResumeFile(f)}
                 onClearUploadedFile={() => {
                   setUploadedFile(null);
-                  invalidatePreparedPlan();
+                  setSessionError(null);
                 }}
                 isUploadingResume={isUploadingResume}
-                pastedResumeText={pastedResumeText}
-                onChangePastedText={(txt) => {
-                  setPastedResumeText(txt);
-                  invalidatePreparedPlan();
-                }}
-                targetRole={targetRole}
-                onChangeTargetRole={(r) => {
-                  setTargetRole(r);
-                  invalidatePreparedPlan();
-                }}
-                difficulty={difficulty}
-                onChangeDifficulty={(lvl) => {
-                  setDifficulty(lvl);
-                  invalidatePreparedPlan();
-                }}
                 languageCode={media.lang}
                 onChangeLanguage={handleLanguageChange}
-                channelMode={channelMode}
-                onChangeChannelMode={setChannelMode}
-                proctoringEnabled={proctoringEnabled}
-                onToggleProctoring={() => setProctoringEnabled((p) => !p)}
                 hasResumeContent={hasResumeContent}
-                isPreparing={isGeneratingQuestions}
-                preparedPlan={preparedPlan}
-                onPrepareInterview={() => void handlePrepareInterview()}
-                onStartInterview={handleStartPreparedInterview}
+                isStarting={isGeneratingQuestions}
+                onStartInterview={() => void handleStartInterview()}
               />
             </div>
           ) : phase === 'live' ? (

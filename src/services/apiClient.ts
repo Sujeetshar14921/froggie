@@ -67,6 +67,9 @@ function parseStoredBundle(raw: string | null): StoredAuthBundle | null {
           id: parsed.user.id,
           name: parsed.user.name || parsed.user.email.split('@')[0] || 'User',
           email: parsed.user.email,
+          ...(typeof parsed.user.avatarUrl === 'string' && parsed.user.avatarUrl.trim()
+            ? { avatarUrl: parsed.user.avatarUrl.trim() }
+            : {}),
           provider: parsed.user.provider === 'google' ? 'google' : 'email',
           role: parsed.user.role,
           preferences: parsed.user.preferences,

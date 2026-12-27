@@ -224,6 +224,18 @@ export function paginateBlocksByHeights<T extends { key: string }>(
   let currentHeight = 0;
 
   for (const block of blocks) {
+    const isExplicitPageBreak =
+      'item' in block &&
+      (block as { item?: { kind?: string } }).item?.kind === 'pagebreak';
+    if (isExplicitPageBreak) {
+      if (currentPage.length > 0) {
+        pages.push(currentPage);
+        currentPage = [];
+        currentHeight = 0;
+      }
+      continue;
+    }
+
     const rawHeight = heights[block.key] ?? 24;
     const needsContHeading =
       currentPage.length === 0 &&

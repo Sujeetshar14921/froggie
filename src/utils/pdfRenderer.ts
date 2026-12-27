@@ -3,10 +3,26 @@ import {
   getTemplateStyleFlags,
   resolveResumeDocumentKind,
 } from '../constants/templates';
-import type { ResumeDocument, SectionId } from '../types/resume';
-import { COVER_LETTER_ENTRY_FILE, resolveProjectSource } from './latexProject';
+import type {
+  ProjectFile,
+  ResumeDocument,
+  SectionId,
+  TemplateId,
+  TemplateMeta,
+} from '../types/resume';
 import {
+  buildProjectImageMap,
+  COVER_LETTER_ENTRY_FILE,
+  normalizeProjectPath,
+  resolveAvatarPhotoUrl,
+  resolveProjectSource,
+} from './latexProject';
+import { type LatexInlineIcon, type LatexInlineRun } from './latexRichText';
+import {
+  adaptStructuredDocForTemplate,
   parseLatexToStructuredDoc,
+  type AdaptedTemplateLayout,
+  type LatexHeaderImage,
   type LatexHeaderLine,
   type LatexSectionBlockItem,
   type LatexStyleConfig,
@@ -73,6 +89,32 @@ function toPdfWinAnsiLiteral(text: string): string {
       out += '\\226'; // en-dash –
     } else if (code === 0x2014) {
       out += '\\227'; // em-dash —
+    } else if (code === 0x2122) {
+      out += '\\231'; // trademark ™
+    } else if (code === 0x20ac) {
+      out += '\\200'; // euro €
+    } else if (code === 0x00b7) {
+      out += '\\267'; // middle dot ·
+    } else if (code === 0x2192) {
+      out += '->';
+    } else if (code === 0x2190) {
+      out += '<-';
+    } else if (code === 0x2194) {
+      out += '<->';
+    } else if (code === 0x21d2) {
+      out += '=>';
+    } else if (code === 0x2264) {
+      out += '<=';
+    } else if (code === 0x2265) {
+      out += '>=';
+    } else if (code === 0x2260) {
+      out += '!=';
+    } else if (code === 0x2248) {
+      out += '~=';
+    } else if (code === 0x2605) {
+      out += '*';
+    } else if (code === 0x25e6) {
+      out += 'o';
     } else if (code === 0x2018 || code === 0x2019) {
       out += "'";
     } else if (code === 0x201c || code === 0x201d) {
@@ -137,8 +179,24 @@ function wrapLinesPt(
   return lines;
 }
 
+interface PdfLinkAnnotation {
+  x1: number;
+  topY1: number;
+  x2: number;
+  topY2: number;
+  url: string;
+}
+
+interface PdfEmbeddedImage {
+  resName: string;
+  jpegBytes: Uint8Array;
+  width: number;
+  height: number;
+}
+
 interface PdfPageCanvas {
   cmds: string[];
+  links?: PdfLinkAnnotation[];
 }
 
 function py(topY: number): number {
@@ -216,7 +274,7 @@ function pushText(
   x: number,
   topBaselineY: number,
   fontSize: number,
-  fontRef: 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6',
+  fontRef: PdfFontRef,
   rgb: [number, number, number],
 ): void {
   if (!text) return;
@@ -787,19 +845,51 @@ function layoutOrDrawBlock(
   }
 }
 
-function serializePdfDocument(pages: PdfPageCanvas[], avatarJpeg: Uint8Array | null): Blob {
+function toPdfUriLiteral(url: string): string {
+  return url
+    .replace(/\\/g, '\\\\')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)')
+    .replace(/[^\x20-\x7E]/g, '');
+}
+
+function serializePdfDocument(
+  pages: PdfPageCanvas[],
+  images: Uint8Array | PdfEmbeddedImage[] | null,
+): Blob {
   const encoder = new TextEncoder();
   const pageCount = Math.max(1, pages.length);
 
-  // Object numbering:
+  const imageList: PdfEmbeddedImage[] =
+    images instanceof Uint8Array
+      ? [{ resName: 'Im1', jpegBytes: images, width: 128, height: 128 }]
+      : Array.isArray(images)
+        ? images
+        : [];
+
+  // Fixed core object IDs:
   // 1 = Catalog, 2 = Pages, 3 = F1 Helvetica, 4 = F2 HelvBold, 5 = F3 HelvOblique,
-  // 6 = F4 Times, 7 = F5 TimesBold, 8 = F6 TimesItalic, Optional 9 = Image XObject (Im1)
-  const firstPageObjId = avatarJpeg ? 10 : 9;
-  const xObjectEntry = avatarJpeg ? ' /XObject << /Im1 9 0 R >>' : '';
-  const pageIds: number[] = [];
-  for (let i = 0; i < pageCount; i += 1) {
-    pageIds.push(firstPageObjId + i * 2);
-  }
+  // 6 = F4 Times, 7 = F5 TimesBold, 8 = F6 TimesItalic, 9 = F7 Courier
+  let nextId = 10;
+  const imageAssignments = imageList.map((img) => ({
+    ...img,
+    objId: nextId++,
+  }));
+
+  const xObjectEntry =
+    imageAssignments.length > 0
+      ? ` /XObject << ${imageAssignments.map((im) => `/${im.resName} ${im.objId} 0 R`).join(' ')} >>`
+      : '';
+
+  const pageAssignments = pages.map((page) => {
+    const pageObjId = nextId++;
+    const streamObjId = nextId++;
+    const linkItems = (page.links ?? []).filter((l) => l.url && l.x2 > l.x1);
+    const annotIds = linkItems.map(() => nextId++);
+    return { page, pageObjId, streamObjId, linkItems, annotIds };
+  });
+
+  const pageIds = pageAssignments.map((p) => p.pageObjId);
 
   const objects: Array<{ id: number; bytes: Uint8Array }> = [
     { id: 1, bytes: encoder.encode('1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n') },
@@ -845,38 +935,68 @@ function serializePdfDocument(pages: PdfPageCanvas[], avatarJpeg: Uint8Array | n
         '8 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Times-Italic /Encoding /WinAnsiEncoding >> endobj\n',
       ),
     },
+    {
+      id: 9,
+      bytes: encoder.encode(
+        '9 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >> endobj\n',
+      ),
+    },
   ];
 
-  if (avatarJpeg) {
+  for (const img of imageAssignments) {
     const imgHeader = encoder.encode(
-      `9 0 obj << /Type /XObject /Subtype /Image /Width 128 /Height 128 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${avatarJpeg.byteLength} >> stream\n`,
+      `${img.objId} 0 obj << /Type /XObject /Subtype /Image /Width ${img.width} /Height ${img.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.jpegBytes.byteLength} >> stream\n`,
     );
     const imgFooter = encoder.encode('\nendstream endobj\n');
-    const combined = new Uint8Array(imgHeader.byteLength + avatarJpeg.byteLength + imgFooter.byteLength);
+    const combined = new Uint8Array(
+      imgHeader.byteLength + img.jpegBytes.byteLength + imgFooter.byteLength,
+    );
     combined.set(imgHeader, 0);
-    combined.set(avatarJpeg, imgHeader.byteLength);
-    combined.set(imgFooter, imgHeader.byteLength + avatarJpeg.byteLength);
-    objects.push({ id: 9, bytes: combined });
+    combined.set(img.jpegBytes, imgHeader.byteLength);
+    combined.set(imgFooter, imgHeader.byteLength + img.jpegBytes.byteLength);
+    objects.push({ id: img.objId, bytes: combined });
   }
 
-  pages.forEach((page, idx) => {
-    const pageObjId = firstPageObjId + idx * 2;
-    const streamObjId = pageObjId + 1;
-    const streamText = page.cmds.join('\n');
-    objects.push({
-      id: pageObjId,
-      bytes: encoder.encode(
-        `${pageObjId} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 ${A4_WIDTH_PT} ${A4_HEIGHT_PT}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R /F5 7 0 R /F6 8 0 R >>${xObjectEntry} >> /Contents ${streamObjId} 0 R >> endobj\n`,
-      ),
-    });
-    objects.push({
-      id: streamObjId,
-      bytes: encoder.encode(
-        `${streamObjId} 0 obj << /Length ${streamText.length} >> stream\n${streamText}\nendstream endobj\n`,
-      ),
-    });
-  });
+  for (const item of pageAssignments) {
+    const streamBytes = encoder.encode(item.page.cmds.join('\n'));
+    const annotsEntry =
+      item.annotIds.length > 0
+        ? ` /Annots [${item.annotIds.map((id) => `${id} 0 R`).join(' ')}]`
+        : '';
 
+    objects.push({
+      id: item.pageObjId,
+      bytes: encoder.encode(
+        `${item.pageObjId} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 ${A4_WIDTH_PT} ${A4_HEIGHT_PT}] /Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R /F4 6 0 R /F5 7 0 R /F6 8 0 R /F7 9 0 R >>${xObjectEntry} >>${annotsEntry} /Contents ${item.streamObjId} 0 R >> endobj\n`,
+      ),
+    });
+
+    const streamHeader = encoder.encode(
+      `${item.streamObjId} 0 obj << /Length ${streamBytes.byteLength} >> stream\n`,
+    );
+    const streamFooter = encoder.encode('\nendstream endobj\n');
+    const streamObjBytes = new Uint8Array(
+      streamHeader.byteLength + streamBytes.byteLength + streamFooter.byteLength,
+    );
+    streamObjBytes.set(streamHeader, 0);
+    streamObjBytes.set(streamBytes, streamHeader.byteLength);
+    streamObjBytes.set(streamFooter, streamHeader.byteLength + streamBytes.byteLength);
+    objects.push({ id: item.streamObjId, bytes: streamObjBytes });
+
+    item.linkItems.forEach((link, li) => {
+      const annotId = item.annotIds[li];
+      const y1 = py(link.topY2);
+      const y2 = py(link.topY1);
+      objects.push({
+        id: annotId,
+        bytes: encoder.encode(
+          `${annotId} 0 obj << /Type /Annot /Subtype /Link /Rect [${link.x1.toFixed(2)} ${y1.toFixed(2)} ${link.x2.toFixed(2)} ${y2.toFixed(2)}] /Border [0 0 0] /A << /Type /Action /S /URI /URI (${toPdfUriLiteral(link.url)}) >> >> endobj\n`,
+        ),
+      });
+    });
+  }
+
+  objects.sort((a, b) => a.id - b.id);
   const chunks: Uint8Array[] = [encoder.encode('%PDF-1.4\n')];
   let byteOffset = chunks[0].byteLength;
   const offsets: number[] = [0];
@@ -887,7 +1007,7 @@ function serializePdfDocument(pages: PdfPageCanvas[], avatarJpeg: Uint8Array | n
     byteOffset += obj.bytes.byteLength;
   }
 
-  const totalObjs = objects.length;
+  const totalObjs = nextId - 1;
   const xrefLines = [`xref\n0 ${totalObjs + 1}\n0000000000 65535 f \n`];
   for (let id = 1; id <= totalObjs; id += 1) {
     xrefLines.push(`${String(offsets[id]).padStart(10, '0')} 00000 n \n`);
@@ -910,21 +1030,42 @@ function serializePdfDocument(pages: PdfPageCanvas[], avatarJpeg: Uint8Array | n
  * Generates a multi-page vector A4 PDF matching all 10 Froggie templates, margins, colors, and avatars.
  */
 export async function buildTemplateMatchedPdf(doc: ResumeDocument): Promise<Blob> {
-  if (resolveResumeDocumentKind(doc) === 'cover-letter') {
-    const resolved = resolveProjectSource(doc.files ?? [], doc.entryFile || COVER_LETTER_ENTRY_FILE);
-    return buildLatexFaithfulPdf(resolved);
-  }
   const meta = getTemplateMeta(doc.template);
+  const resolved = resolveProjectSource(
+    doc.files ?? [],
+    doc.entryFile ||
+      (resolveResumeDocumentKind(doc) === 'cover-letter' ? COVER_LETTER_ENTRY_FILE : 'resume.tex'),
+  );
+  const hasCustomStruct =
+    resolveResumeDocumentKind(doc) === 'cover-letter' ||
+    (doc.files ?? []).some((f) => /\.(cls|sty|def|lco)$/i.test(f.path)) ||
+    /\\begin\{(?:tabular\*?|tabularx|longtable|paracol|multicols|tcolorbox)\}|\\includegraphics|\\(?:cvitem|cvline|cvdoubleitem|cventry|datedsubsection|datedline|makecvtitle|makecvheader|newpage|pagebreak|clearpage)\b/.test(
+      resolved,
+    ) ||
+    (doc.data.experience.length === 0 &&
+      doc.data.education.length === 0 &&
+      doc.data.projects.length === 0 &&
+      doc.data.custom.length === 0 &&
+      Boolean(resolved.trim()));
+
+  const effectivePhotoUrl = resolveAvatarPhotoUrl(doc.files ?? [], doc.data.personal.photoUrl);
+
+  if (hasCustomStruct) {
+    return buildLatexFaithfulPdf(resolved, doc.files, effectivePhotoUrl, {
+      template: doc.template,
+      meta,
+    });
+  }
   const metrics = getA4PageMetrics(doc.template);
   const { isDarkSidebar, isPlum, isHeaderBanner } = getTemplateStyleFlags(doc.template, meta);
 
   let avatarJpeg: Uint8Array | null = null;
-  if (meta.supportsPhoto && doc.data.personal.photoUrl) {
+  if (meta.supportsPhoto && effectivePhotoUrl) {
     const avatarBg =
       isHeaderBanner || isDarkSidebar
         ? meta.accentHex
         : meta.secondaryHex ?? '#FFFFFF';
-    avatarJpeg = await prepareAvatarJpegBytes(doc.data.personal.photoUrl, avatarBg, isPlum);
+    avatarJpeg = await prepareAvatarJpegBytes(effectivePhotoUrl, avatarBg, isPlum);
   }
   const hasAvatarImg = Boolean(avatarJpeg);
 
@@ -1055,18 +1196,350 @@ export async function buildTemplateMatchedPdf(doc: ResumeDocument): Promise<Blob
 
 interface PdfFaithfulBlock {
   key: string;
-  kind: 'header' | 'item';
+  kind: 'header' | 'sidebar-header' | 'main-header' | 'item';
   heading?: string;
   isFirstInSection?: boolean;
+  listStartNum?: number;
+  splitRole?: 'first' | 'middle' | 'last';
   item?: LatexSectionBlockItem;
+}
+
+type PdfFontRef = 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7';
+
+interface PdfImageDrawContext {
+  assetsByPath: Record<string, PdfEmbeddedImage>;
+  fallbackPhoto?: PdfEmbeddedImage | null;
+}
+
+const PDF_ICON_LABEL: Record<LatexInlineIcon, string> = {
+  phone: '[Tel]',
+  email: '[Mail]',
+  linkedin: '[in]',
+  github: '[GH]',
+  globe: '[Web]',
+  location: '[Loc]',
+  calendar: '[Date]',
+  link: '[Link]',
+};
+
+async function prepareImageAssetForPdf(
+  dataUrl: string,
+  resName: string,
+): Promise<PdfEmbeddedImage | null> {
+  if (!dataUrl || typeof document === 'undefined' || typeof Image === 'undefined') {
+    return null;
+  }
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const w = Math.max(16, Math.min(640, img.naturalWidth || 128));
+        const h = Math.max(16, Math.min(640, img.naturalHeight || 128));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        const jpegUrl = canvas.toDataURL('image/jpeg', 0.88);
+        const b64 = jpegUrl.split(',')[1];
+        if (!b64) {
+          resolve(null);
+          return;
+        }
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i += 1) {
+          bytes[i] = bin.charCodeAt(i);
+        }
+        resolve({ resName, jpegBytes: bytes, width: w, height: h });
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
 }
 
 function getFontPair(
   style: LatexStyleConfig,
-): { reg: 'F1' | 'F4'; bold: 'F2' | 'F5'; italic: 'F3' | 'F6' } {
+): { reg: PdfFontRef; bold: PdfFontRef; italic: PdfFontRef } {
   return style.fontFamily === 'sans'
     ? { reg: 'F1', bold: 'F2', italic: 'F3' }
     : { reg: 'F4', bold: 'F5', italic: 'F6' };
+}
+
+interface RichWordToken {
+  text: string;
+  font: PdfFontRef;
+  isBold: boolean;
+  fontSize: number;
+  rgb: [number, number, number];
+  underline: boolean;
+  href?: string;
+}
+
+function pickRunFont(
+  run: LatexInlineRun,
+  fonts: { reg: PdfFontRef; bold: PdfFontRef; italic: PdfFontRef },
+  baseBold: boolean,
+  baseItalic: boolean,
+): { font: PdfFontRef; isBold: boolean } {
+  if (run.mono) return { font: 'F7', isBold: Boolean(run.bold || baseBold) };
+  if (run.bold || baseBold) return { font: fonts.bold, isBold: true };
+  if (run.italic || baseItalic) return { font: fonts.italic, isBold: false };
+  return { font: fonts.reg, isBold: false };
+}
+
+function normalizeRunsForPdf(
+  runs: LatexInlineRun[] | undefined,
+  fallbackText: string,
+  baseColorHex: string,
+  style: LatexStyleConfig,
+  baseSize: number,
+  baseBold: boolean,
+  baseItalic: boolean,
+  onDark = false,
+): RichWordToken[][] {
+  const effectiveRuns: LatexInlineRun[] =
+    runs && runs.length > 0
+      ? runs
+      : fallbackText
+        ? [{ text: fallbackText, bold: baseBold, italic: baseItalic }]
+        : [];
+  const fonts = getFontPair(style);
+  const words: RichWordToken[] = [];
+
+  for (let i = 0; i < effectiveRuns.length; i += 1) {
+    const run = effectiveRuns[i];
+    if (run.icon) {
+      // Only emit fallback ASCII tag when an icon is standalone/link-only
+      const nextHasText = Boolean(effectiveRuns[i + 1]?.text.trim());
+      if (nextHasText) continue;
+      const lbl = PDF_ICON_LABEL[run.icon];
+      const rgb = hexToRgb(onDark ? '#FFFFFF' : run.color ?? (run.href ? style.linkHex : baseColorHex));
+      const { font, isBold } = pickRunFont(run, fonts, baseBold, baseItalic);
+      words.push({
+        text: lbl,
+        font,
+        isBold,
+        fontSize: baseSize,
+        rgb,
+        underline: Boolean(run.underline || run.href),
+        href: run.href,
+      });
+      continue;
+    }
+
+    const sz =
+      run.scale === 'sm'
+        ? baseSize * 0.88
+        : run.scale === 'lg'
+          ? baseSize * 1.15
+          : run.scale === 'xl'
+            ? baseSize * 1.38
+            : baseSize;
+    const rgb = hexToRgb(onDark ? '#FFFFFF' : run.color ?? (run.href ? style.linkHex : baseColorHex));
+    const { font, isBold } = pickRunFont(run, fonts, baseBold, baseItalic);
+    const pieces = run.text.split(/(\s+)/);
+    for (const p of pieces) {
+      if (!p) continue;
+      words.push({
+        text: p,
+        font,
+        isBold,
+        fontSize: sz,
+        rgb,
+        underline: Boolean(run.underline || run.href),
+        href: run.href,
+      });
+    }
+  }
+
+  return [words];
+}
+
+function wrapRichRunsLines(
+  runs: LatexInlineRun[] | undefined,
+  fallbackText: string,
+  maxWidthPt: number,
+  style: LatexStyleConfig,
+  baseSize: number,
+  opts: { bold?: boolean; italic?: boolean; colorHex?: string; onDark?: boolean } = {},
+): RichWordToken[][] {
+  const safeMax = Math.max(36, maxWidthPt);
+  const rawTokens = normalizeRunsForPdf(
+    runs,
+    fallbackText,
+    opts.colorHex ?? '#111827',
+    style,
+    baseSize,
+    Boolean(opts.bold),
+    Boolean(opts.italic),
+    Boolean(opts.onDark),
+  )[0];
+
+  const lines: RichWordToken[][] = [];
+  let currentLine: RichWordToken[] = [];
+  let currentW = 0;
+
+  for (const tok of rawTokens) {
+    if (tok.text.includes('\n')) {
+      if (currentLine.length > 0) {
+        lines.push(currentLine);
+        currentLine = [];
+        currentW = 0;
+      }
+      continue;
+    }
+    const isSpace = /^\s+$/.test(tok.text);
+    if (isSpace && currentLine.length === 0) continue;
+
+    const tokW = estimateTextWidthPt(tok.text, tok.fontSize, tok.isBold);
+    if (!isSpace && currentLine.length > 0 && currentW + tokW > safeMax) {
+      while (currentLine.length > 0 && /^\s+$/.test(currentLine[currentLine.length - 1].text)) {
+        currentLine.pop();
+      }
+      lines.push(currentLine);
+      currentLine = [tok];
+      currentW = tokW;
+    } else {
+      currentLine.push(tok);
+      currentW += tokW;
+    }
+  }
+
+  while (currentLine.length > 0 && /^\s+$/.test(currentLine[currentLine.length - 1].text)) {
+    currentLine.pop();
+  }
+  if (currentLine.length > 0) lines.push(currentLine);
+  return lines;
+}
+
+function measureRichLineWidth(tokens: RichWordToken[]): number {
+  return tokens.reduce(
+    (sum, tok) => sum + estimateTextWidthPt(tok.text, tok.fontSize, tok.isBold),
+    0,
+  );
+}
+
+function layoutOrDrawRichRuns(
+  runs: LatexInlineRun[] | undefined,
+  fallbackText: string,
+  style: LatexStyleConfig,
+  colX: number,
+  startY: number,
+  maxWidth: number,
+  baseSize: number,
+  opts: {
+    bold?: boolean;
+    italic?: boolean;
+    colorHex?: string;
+    onDark?: boolean;
+    align?: 'left' | 'center' | 'right';
+    lineStepMultiplier?: number;
+  },
+  canvas: PdfPageCanvas | null,
+): number {
+  const lines = wrapRichRunsLines(runs, fallbackText, maxWidth, style, baseSize, opts);
+  const step = baseSize * (opts.lineStepMultiplier ?? 1.32);
+  let y = startY;
+
+  for (const tokens of lines) {
+    const lineW = measureRichLineWidth(tokens);
+    let cx =
+      opts.align === 'center'
+        ? colX + Math.max(0, (maxWidth - lineW) / 2)
+        : opts.align === 'right'
+          ? colX + Math.max(0, maxWidth - lineW)
+          : colX;
+
+    if (canvas) {
+      const baselineY = y + baseSize - 1;
+      let activeHref: string | undefined;
+      let hrefStartX = cx;
+
+      const flushHrefAnnot = (endX: number) => {
+        if (activeHref && endX > hrefStartX) {
+          canvas.links = canvas.links ?? [];
+          canvas.links.push({
+            x1: hrefStartX,
+            topY1: baselineY - baseSize * 0.88,
+            x2: endX,
+            topY2: baselineY + baseSize * 0.28,
+            url: activeHref,
+          });
+        }
+        activeHref = undefined;
+      };
+
+      // Coalesce adjacent tokens on the line with identical styling for clean PDF text extraction & smaller streams
+      const coalesced: RichWordToken[] = [];
+      for (const tok of tokens) {
+        const prev = coalesced[coalesced.length - 1];
+        if (
+          prev &&
+          prev.font === tok.font &&
+          prev.fontSize === tok.fontSize &&
+          prev.isBold === tok.isBold &&
+          prev.underline === tok.underline &&
+          prev.href === tok.href &&
+          prev.rgb[0] === tok.rgb[0] &&
+          prev.rgb[1] === tok.rgb[1] &&
+          prev.rgb[2] === tok.rgb[2]
+        ) {
+          prev.text += tok.text;
+        } else {
+          coalesced.push({ ...tok });
+        }
+      }
+
+      for (const tok of coalesced) {
+        const tw = estimateTextWidthPt(tok.text, tok.fontSize, tok.isBold);
+        if (tok.href !== activeHref) {
+          flushHrefAnnot(cx);
+          if (tok.href) {
+            activeHref = tok.href;
+            hrefStartX = cx;
+          }
+        }
+        if (tok.text.trim()) {
+          pushText(
+            canvas.cmds,
+            tok.text,
+            cx,
+            baselineY,
+            tok.fontSize,
+            tok.font,
+            tok.rgb,
+          );
+          if (tok.underline) {
+            pushStrokeLine(
+              canvas.cmds,
+              cx,
+              baselineY + 1.5,
+              cx + tw,
+              baselineY + 1.5,
+              tok.rgb,
+              0.45,
+            );
+          }
+        }
+        cx += tw;
+      }
+      flushHrefAnnot(cx);
+    }
+    y += step;
+  }
+
+  return y - startY;
 }
 
 function layoutOrDrawFaithfulHeader(
@@ -1075,52 +1548,248 @@ function layoutOrDrawFaithfulHeader(
   colX: number,
   startY: number,
   colWidth: number,
-  cmds: string[] | null,
+  canvas: PdfPageCanvas | null,
+  headerImage?: LatexHeaderImage,
+  imgCtx?: PdfImageDrawContext,
 ): number {
-  const fonts = getFontPair(style);
-  const accentRgb = hexToRgb(style.accentHex);
-  const inkRgb = hexToRgb('#1F2937');
+  const headerAsset = headerImage
+    ? headerImage.isPlaceholder
+      ? imgCtx?.fallbackPhoto ?? null
+      : resolvePdfImageAsset(headerImage.srcPath, imgCtx)
+    : null;
+  const imgBoxW = headerAsset ? Math.min(72, Math.max(42, colWidth * (headerImage?.widthFraction ?? 0.16))) : 0;
+  const textColW = headerAsset ? Math.max(120, colWidth - imgBoxW - 12) : colWidth;
   let y = startY;
 
   for (const hl of headerLines) {
-    const font = hl.bold ? fonts.bold : hl.italic ? fonts.italic : fonts.reg;
-    const rgb = hl.isName ? accentRgb : inkRgb;
-    const step = hl.sizePt * 1.28;
+    const colorHex = hl.isName ? style.accentHex : '#1F2937';
 
     if (hl.leftText !== undefined || hl.rightText !== undefined) {
-      const rightW = hl.rightText ? estimateTextWidthPt(hl.rightText, hl.sizePt, hl.bold) : 0;
-      const leftLines = wrapLinesPt(
-        hl.leftText ?? '',
-        colWidth - (rightW ? rightW + 10 : 0),
+      const rightLines = wrapRichRunsLines(
+        hl.rightRuns,
+        hl.rightText ?? '',
+        textColW * 0.45,
+        style,
         hl.sizePt,
-        hl.bold,
+        { bold: hl.bold, italic: hl.italic, colorHex },
       );
-      leftLines.forEach((ll, idx) => {
-        if (cmds) {
-          pushText(cmds, ll, colX, y + hl.sizePt - 2, hl.sizePt, font, rgb);
-          if (idx === 0 && hl.rightText) {
-            pushText(cmds, hl.rightText, colX + colWidth - rightW, y + hl.sizePt - 2, hl.sizePt, font, rgb);
-          }
-        }
-        y += step;
-      });
+      const rightW = rightLines[0] ? measureRichLineWidth(rightLines[0]) : 0;
+      if (hl.rightText && rightLines[0]) {
+        layoutOrDrawRichRuns(
+          hl.rightRuns,
+          hl.rightText,
+          style,
+          colX + Math.max(0, textColW - rightW),
+          y,
+          rightW + 2,
+          hl.sizePt,
+          { bold: hl.bold, italic: hl.italic, colorHex, lineStepMultiplier: 1.28 },
+          canvas,
+        );
+      }
+      y += layoutOrDrawRichRuns(
+        hl.leftRuns,
+        hl.leftText ?? '',
+        style,
+        colX,
+        y,
+        Math.max(80, textColW - (rightW ? rightW + 10 : 0)),
+        hl.sizePt,
+        { bold: hl.bold, italic: hl.italic, colorHex, lineStepMultiplier: 1.28 },
+        canvas,
+      );
       continue;
     }
 
-    for (const wrapped of wrapLinesPt(hl.text, colWidth, hl.sizePt, hl.bold)) {
-      const w = estimateTextWidthPt(wrapped, hl.sizePt, hl.bold);
-      const x =
-        hl.align === 'center'
-          ? colX + Math.max(0, (colWidth - w) / 2)
-          : hl.align === 'right'
-            ? colX + Math.max(0, colWidth - w)
-            : colX;
-      if (cmds) pushText(cmds, wrapped, x, y + hl.sizePt - 2, hl.sizePt, font, rgb);
-      y += step;
+    y += layoutOrDrawRichRuns(
+      hl.runs,
+      hl.text,
+      style,
+      colX,
+      y,
+      textColW,
+      hl.sizePt,
+      {
+        bold: hl.bold,
+        italic: hl.italic,
+        colorHex,
+        align: headerAsset ? 'left' : hl.align,
+        lineStepMultiplier: 1.28,
+      },
+      canvas,
+    );
+  }
+
+  let totalH = y - startY + 8;
+  if (headerAsset) {
+    const aspect = headerAsset.height / Math.max(1, headerAsset.width);
+    const drawH = Math.min(72, imgBoxW * aspect);
+    const ix = colX + colWidth - imgBoxW;
+    const iy = startY + 2;
+    if (canvas) {
+      canvas.cmds.push(
+        `q ${imgBoxW.toFixed(2)} 0 0 ${drawH.toFixed(2)} ${ix.toFixed(2)} ${py(iy + drawH).toFixed(2)} cm /${headerAsset.resName} Do Q`,
+      );
+    }
+    totalH = Math.max(totalH, drawH + 10);
+  }
+
+  return totalH;
+}
+
+const EXPLICIT_PDF_AVATAR_REF =
+  /^(?:.*\/)?(?:portrait|avatar|headshot|profile[-_ ]?(?:photo|pic|img|image))(?:\.[^.]+)?$/i;
+
+function resolvePdfImageAsset(
+  srcPath: string,
+  imgCtx?: PdfImageDrawContext,
+): PdfEmbeddedImage | null {
+  if (!imgCtx) return null;
+  const clean = srcPath.trim().replace(/^["']|["']$/g, '');
+  const norm = normalizeProjectPath(clean).toLowerCase();
+  if (!norm) return imgCtx.fallbackPhoto ?? null;
+  const noExt = norm.replace(/\.[^.]+$/, '');
+  const base = norm.split('/').pop() ?? norm;
+  const baseNoExt = base.replace(/\.[^.]+$/, '');
+  for (const key of [norm, noExt, base, baseNoExt]) {
+    if (imgCtx.assetsByPath[key]) return imgCtx.assetsByPath[key];
+  }
+  if (imgCtx.fallbackPhoto && EXPLICIT_PDF_AVATAR_REF.test(norm)) {
+    return imgCtx.fallbackPhoto;
+  }
+  return null;
+}
+
+function buildJoinedContactRuns(contactItems: LatexInlineRun[][]): LatexInlineRun[] {
+  const out: LatexInlineRun[] = [];
+  contactItems.forEach((group, idx) => {
+    if (idx > 0) out.push({ text: '  •  ' });
+    out.push(...group);
+  });
+  return out;
+}
+
+function layoutOrDrawTemplateBannerHeader(
+  adapted: AdaptedTemplateLayout,
+  style: LatexStyleConfig,
+  canvas: PdfPageCanvas | null,
+  imgCtx?: PdfImageDrawContext,
+): number {
+  const { headerParts, accentHex, secondaryHex, isHeaderBanner, isPlum, isEmeraldStripe, supportsPhoto } = adapted;
+  const accentRgb = hexToRgb(accentHex);
+  const secondaryRgb = hexToRgb(secondaryHex);
+  const textColor = isHeaderBanner ? '#FFFFFF' : '#334155';
+  const padX = 36;
+  const topPad = isEmeraldStripe ? 24 : 20;
+  const avatarPhoto = supportsPhoto ? imgCtx?.fallbackPhoto ?? null : null;
+  const textMaxW = A4_WIDTH_PT - padX * 2 - (supportsPhoto ? 74 : 0);
+
+  let cy = topPad;
+  const nameH = layoutOrDrawRichRuns(
+    undefined,
+    headerParts.fullName,
+    style,
+    padX,
+    cy,
+    textMaxW,
+    18.5,
+    { bold: true, colorHex: isHeaderBanner ? '#FFFFFF' : accentHex, onDark: isHeaderBanner, lineStepMultiplier: 1.2 },
+    null,
+  );
+  cy += nameH;
+  if (headerParts.headline) {
+    cy += layoutOrDrawRichRuns(
+      undefined,
+      headerParts.headline,
+      style,
+      padX,
+      cy + 2,
+      textMaxW,
+      9.8,
+      { colorHex: textColor, onDark: isHeaderBanner, lineStepMultiplier: 1.3 },
+      null,
+    );
+  }
+  const joinedContact = buildJoinedContactRuns(headerParts.contactItems);
+  if (joinedContact.length > 0) {
+    cy += layoutOrDrawRichRuns(
+      joinedContact,
+      '',
+      style,
+      padX,
+      cy + 4,
+      textMaxW,
+      8.8,
+      { colorHex: textColor, onDark: isHeaderBanner, lineStepMultiplier: 1.35 },
+      null,
+    );
+  }
+  const bannerH = Math.max(supportsPhoto ? 86 : 58, cy + 16);
+
+  if (canvas) {
+    if (isHeaderBanner) {
+      pushFillRect(canvas.cmds, 0, 0, A4_WIDTH_PT, bannerH, accentRgb);
+    } else {
+      pushFillRect(canvas.cmds, 0, 0, A4_WIDTH_PT, bannerH, secondaryRgb);
+      if (isEmeraldStripe) {
+        pushFillRect(canvas.cmds, 0, 0, A4_WIDTH_PT, 9, accentRgb);
+      }
+      if (isPlum) {
+        pushFillRect(canvas.cmds, 0, 0, 5, bannerH, accentRgb);
+      }
+      pushStrokeLine(canvas.cmds, 0, bannerH, A4_WIDTH_PT, bannerH, accentRgb, 0.75);
+    }
+
+    let dy = topPad;
+    dy += layoutOrDrawRichRuns(
+      undefined,
+      headerParts.fullName,
+      style,
+      padX,
+      dy,
+      textMaxW,
+      18.5,
+      { bold: true, colorHex: isHeaderBanner ? '#FFFFFF' : accentHex, onDark: isHeaderBanner, lineStepMultiplier: 1.2 },
+      canvas,
+    );
+    if (headerParts.headline) {
+      dy += layoutOrDrawRichRuns(
+        undefined,
+        headerParts.headline,
+        style,
+        padX,
+        dy + 2,
+        textMaxW,
+        9.8,
+        { colorHex: textColor, onDark: isHeaderBanner, lineStepMultiplier: 1.3 },
+        canvas,
+      );
+    }
+    if (joinedContact.length > 0) {
+      layoutOrDrawRichRuns(
+        joinedContact,
+        '',
+        style,
+        padX,
+        dy + 4,
+        textMaxW,
+        8.8,
+        { colorHex: textColor, onDark: isHeaderBanner, lineStepMultiplier: 1.35 },
+        canvas,
+      );
+    }
+
+    if (avatarPhoto) {
+      const avSize = 54;
+      const ax = A4_WIDTH_PT - padX - avSize;
+      const ay = Math.max(12, (bannerH - avSize) / 2);
+      canvas.cmds.push(
+        `q ${avSize.toFixed(2)} 0 0 ${avSize.toFixed(2)} ${ax.toFixed(2)} ${py(ay + avSize).toFixed(2)} cm /${avatarPhoto.resName} Do Q`,
+      );
     }
   }
 
-  return y - startY + 8;
+  return bannerH;
 }
 
 function layoutOrDrawFaithfulBlock(
@@ -1131,133 +1800,679 @@ function layoutOrDrawFaithfulBlock(
   colX: number,
   startY: number,
   colWidth: number,
-  cmds: string[] | null,
+  canvas: PdfPageCanvas | null,
+  imgCtx?: PdfImageDrawContext,
+  adapted?: AdaptedTemplateLayout,
+  onDark = false,
 ): number {
-  if (block.kind === 'header') {
-    return layoutOrDrawFaithfulHeader(headerLines, style, colX, startY, colWidth, cmds);
+  const fonts = getFontPair(style);
+  const accentRgb = hexToRgb(onDark ? '#FFFFFF' : style.accentHex);
+  const inkHex = onDark ? '#FFFFFF' : '#111827';
+  const mutedHex = onDark ? '#F1F5F9' : '#374151';
+  const inkRgb = hexToRgb(inkHex);
+
+  if (block.kind === 'sidebar-header' && adapted) {
+    let y = startY;
+    const avatarPhoto = adapted.supportsPhoto ? imgCtx?.fallbackPhoto ?? null : null;
+    if (avatarPhoto) {
+      const avSize = 54;
+      const ax = colX + Math.max(0, (colWidth - avSize) / 2);
+      if (canvas) {
+        canvas.cmds.push(
+          `q ${avSize.toFixed(2)} 0 0 ${avSize.toFixed(2)} ${ax.toFixed(2)} ${py(y + avSize).toFixed(2)} cm /${avatarPhoto.resName} Do Q`,
+        );
+      }
+      y += avSize + 10;
+    }
+    const hSize = 9.5;
+    if (canvas) {
+      pushText(canvas.cmds, 'CONTACT', colX, y + hSize, hSize, fonts.bold, accentRgb);
+      pushStrokeLine(canvas.cmds, colX, y + hSize + 3, colX + colWidth, y + hSize + 3, accentRgb, 0.7);
+    }
+    y += hSize + 9;
+    for (const runs of adapted.headerParts.contactItems) {
+      y += layoutOrDrawRichRuns(
+        runs,
+        '',
+        style,
+        colX,
+        y,
+        colWidth,
+        8.5,
+        { colorHex: inkHex, onDark, lineStepMultiplier: 1.35 },
+        canvas,
+      );
+      y += 2;
+    }
+    return y - startY + 8;
   }
 
-  const fonts = getFontPair(style);
-  const accentRgb = hexToRgb(style.accentHex);
-  const inkRgb = hexToRgb('#111827');
-  const mutedRgb = hexToRgb('#374151');
+  if (block.kind === 'main-header' && adapted) {
+    let y = startY;
+    y += layoutOrDrawRichRuns(
+      undefined,
+      adapted.headerParts.fullName,
+      style,
+      colX,
+      y,
+      colWidth,
+      19,
+      { bold: true, colorHex: style.accentHex, lineStepMultiplier: 1.2 },
+      canvas,
+    );
+    if (adapted.headerParts.headline) {
+      y += layoutOrDrawRichRuns(
+        undefined,
+        adapted.headerParts.headline,
+        style,
+        colX,
+        y + 2,
+        colWidth,
+        9.8,
+        { colorHex: '#475569', lineStepMultiplier: 1.3 },
+        canvas,
+      );
+    }
+    if (canvas) {
+      pushStrokeLine(canvas.cmds, colX, y + 6, colX + colWidth, y + 6, hexToRgb(style.accentHex), 1);
+    }
+    return y - startY + 14;
+  }
+
+  if (block.kind === 'header') {
+    if (adapted?.isTemplateStyled) {
+      let y = startY;
+      const isLeft = adapted.isMinimal || adapted.template === 'fresher-clean';
+      const hasTint = adapted.template === 'minimal' || adapted.template === 'fresher-clean';
+      const innerX = hasTint ? colX + 10 : colX;
+      const innerW = hasTint ? Math.max(40, colWidth - 20) : colWidth;
+      const align = isLeft ? 'left' : 'center';
+      const nameSz = adapted.isCompact ? 16 : 18.5;
+
+      const calcH = (() => {
+        let ty = startY + (hasTint ? 8 : 0);
+        ty += layoutOrDrawRichRuns(
+          undefined,
+          adapted.headerParts.fullName,
+          style,
+          innerX,
+          ty,
+          innerW,
+          nameSz,
+          { bold: true, align, colorHex: style.accentHex, lineStepMultiplier: 1.2 },
+          null,
+        );
+        if (adapted.headerParts.headline) {
+          ty += layoutOrDrawRichRuns(
+            undefined,
+            adapted.headerParts.headline,
+            style,
+            innerX,
+            ty + 2,
+            innerW,
+            9.5,
+            { align, colorHex: '#475569', lineStepMultiplier: 1.3 },
+            null,
+          );
+        }
+        const contactJoined = buildJoinedContactRuns(adapted.headerParts.contactItems);
+        if (contactJoined.length > 0) {
+          ty += layoutOrDrawRichRuns(
+            contactJoined,
+            '',
+            style,
+            innerX,
+            ty + 3,
+            innerW,
+            8.6,
+            { align, colorHex: '#475569', lineStepMultiplier: 1.35 },
+            null,
+          );
+        }
+        return ty - startY + (hasTint ? 10 : 6);
+      })();
+
+      if (canvas) {
+        if (hasTint) {
+          pushFillRect(canvas.cmds, colX, startY, colWidth, calcH, hexToRgb(adapted.secondaryHex));
+        }
+        y = startY + (hasTint ? 8 : 0);
+        y += layoutOrDrawRichRuns(
+          undefined,
+          adapted.headerParts.fullName,
+          style,
+          innerX,
+          y,
+          innerW,
+          nameSz,
+          { bold: true, align, colorHex: style.accentHex, lineStepMultiplier: 1.2 },
+          canvas,
+        );
+        if (adapted.headerParts.headline) {
+          y += layoutOrDrawRichRuns(
+            undefined,
+            adapted.headerParts.headline,
+            style,
+            innerX,
+            y + 2,
+            innerW,
+            9.5,
+            { align, colorHex: '#475569', lineStepMultiplier: 1.3 },
+            canvas,
+          );
+        }
+        const contactJoined = buildJoinedContactRuns(adapted.headerParts.contactItems);
+        if (contactJoined.length > 0) {
+          layoutOrDrawRichRuns(
+            contactJoined,
+            '',
+            style,
+            innerX,
+            y + 3,
+            innerW,
+            8.6,
+            { align, colorHex: '#475569', lineStepMultiplier: 1.35 },
+            canvas,
+          );
+        }
+        pushStrokeLine(
+          canvas.cmds,
+          colX,
+          startY + calcH,
+          colX + colWidth,
+          startY + calcH,
+          hexToRgb(style.accentHex),
+          adapted.template === 'finance-consulting' ? 1.3 : 0.7,
+        );
+      }
+      return calcH + 10;
+    }
+
+    return layoutOrDrawFaithfulHeader(
+      headerLines,
+      style,
+      colX,
+      startY,
+      colWidth,
+      canvas,
+      adapted?.doc.headerImage,
+      imgCtx,
+    );
+  }
+
   const bodySize = Math.max(8.5, Math.min(11, style.baseFontPt - 0.3));
   const smallSize = Math.max(8, bodySize - 0.6);
-  const lineStep = bodySize * 1.32;
   let y = startY;
 
   if (block.heading && (block.isFirstInSection || idxOnPage === 0)) {
-    const baseLabel = style.sectionUppercase || style.sectionSmallCaps
-      ? block.heading.toUpperCase()
-      : block.heading;
+    const baseLabel =
+      style.sectionUppercase || style.sectionSmallCaps
+        ? block.heading.toUpperCase()
+        : block.heading;
     const display =
       !block.isFirstInSection && idxOnPage === 0 ? `${baseLabel} (cont.)` : baseLabel;
     const hSize = bodySize + 1.1;
     const hw = estimateTextWidthPt(display, hSize, true);
     const hx = style.sectionCentered ? colX + Math.max(0, (colWidth - hw) / 2) : colX;
-    if (cmds) {
-      pushText(cmds, display, hx, y + hSize, hSize, fonts.bold, accentRgb);
+    if (canvas) {
+      pushText(canvas.cmds, display, hx, y + hSize, hSize, fonts.bold, accentRgb);
       if (style.sectionRule) {
-        pushStrokeLine(cmds, colX, y + hSize + 3, colX + colWidth, y + hSize + 3, accentRgb, 0.7);
+        pushStrokeLine(
+          canvas.cmds,
+          colX,
+          y + hSize + 3,
+          colX + colWidth,
+          y + hSize + 3,
+          accentRgb,
+          adapted?.template === 'finance-consulting' ? 1.2 : 0.7,
+        );
       }
     }
     y += hSize + (style.sectionRule ? 9 : 6);
   }
 
   const item = block.item;
-  if (!item) return y - startY;
+  if (!item || item.kind === 'pagebreak') return y - startY;
 
-  const drawList = (bullets: string[], numbered: boolean) => {
+  const drawList = (
+    bullets: string[],
+    bulletRuns: LatexInlineRun[][] | undefined,
+    bulletLevels: number[] | undefined,
+    numbered: boolean,
+    startNum = 1,
+  ) => {
     bullets.forEach((b, bi) => {
-      const marker = numbered ? `${bi + 1}.` : '•';
+      const level = bulletLevels?.[bi] ?? 0;
+      const leftPad = level * 12;
+      const marker = numbered ? `${startNum + bi}.` : level > 0 ? 'o' : '•';
       const indent = numbered ? 13 : 11;
-      const lines = wrapLinesPt(b, colWidth - indent, smallSize, false);
-      lines.forEach((bl, lIdx) => {
-        if (cmds) {
-          if (lIdx === 0) pushText(cmds, marker, colX + 2, y + smallSize - 1, smallSize, fonts.reg, inkRgb);
-          pushText(cmds, bl, colX + indent, y + smallSize - 1, smallSize, fonts.reg, inkRgb);
-        }
-        y += smallSize * 1.32;
-      });
+      if (canvas) {
+        pushText(
+          canvas.cmds,
+          marker,
+          colX + leftPad + 2,
+          y + smallSize - 1,
+          smallSize,
+          fonts.reg,
+          inkRgb,
+        );
+      }
+      y += layoutOrDrawRichRuns(
+        bulletRuns?.[bi],
+        b,
+        style,
+        colX + leftPad + indent,
+        y,
+        Math.max(40, colWidth - leftPad - indent),
+        smallSize,
+        { colorHex: inkHex, onDark, lineStepMultiplier: 1.32 },
+        canvas,
+      );
     });
   };
 
   switch (item.kind) {
+    case 'spacer':
+      return y - startY + item.heightPt;
+
     case 'rule':
-      if (cmds) pushStrokeLine(cmds, colX, y + 3, colX + colWidth, y + 3, accentRgb, 0.7);
+      if (canvas) pushStrokeLine(canvas.cmds, colX, y + 3, colX + colWidth, y + 3, accentRgb, 0.7);
       return y - startY + 8;
 
-    case 'subheading4': {
-      const trW = item.topRight ? estimateTextWidthPt(item.topRight, bodySize, true) : 0;
-      wrapLinesPt(item.topLeft, colWidth - (trW ? trW + 10 : 0), bodySize, true).forEach((tl, i) => {
-        if (cmds) {
-          pushText(cmds, tl, colX, y + bodySize - 1, bodySize, fonts.bold, inkRgb);
-          if (i === 0 && item.topRight) {
-            pushText(cmds, item.topRight, colX + colWidth - trW, y + bodySize - 1, bodySize, fonts.bold, inkRgb);
-          }
+    case 'subsection': {
+      const sz = item.level === 2 ? bodySize + 0.5 : bodySize;
+      y += layoutOrDrawRichRuns(
+        item.runs,
+        item.title,
+        style,
+        colX,
+        y + 2,
+        colWidth,
+        sz,
+        { bold: true, colorHex: style.accentHex },
+        canvas,
+      );
+      return y - startY + 4;
+    }
+
+    case 'image': {
+      const asset = resolvePdfImageAsset(item.srcPath, imgCtx);
+      const drawW = Math.max(28, Math.min(colWidth, colWidth * (item.widthFraction ?? 0.28)));
+      const aspect = asset ? asset.height / Math.max(1, asset.width) : 0.75;
+      const drawH = Math.min(150, drawW * aspect);
+      const ix =
+        item.align === 'center'
+          ? colX + (colWidth - drawW) / 2
+          : item.align === 'right'
+            ? colX + (colWidth - drawW)
+            : colX;
+      if (canvas) {
+        if (asset) {
+          canvas.cmds.push(
+            `q ${drawW.toFixed(2)} 0 0 ${drawH.toFixed(2)} ${ix.toFixed(2)} ${py(y + drawH).toFixed(2)} cm /${asset.resName} Do Q`,
+          );
+        } else {
+          pushRoundedRect(
+            canvas.cmds,
+            ix,
+            y,
+            drawW,
+            24,
+            3,
+            undefined,
+            hexToRgb('#9CA3AF'),
+            0.6,
+          );
+          pushText(
+            canvas.cmds,
+            `Image: ${item.srcPath}`,
+            ix + 6,
+            y + 14,
+            smallSize - 0.5,
+            fonts.italic,
+            hexToRgb('#6B7280'),
+          );
+          return y - startY + 30;
         }
-        y += lineStep;
-      });
-      if (item.bottomLeft || item.bottomRight) {
-        const brW = item.bottomRight ? estimateTextWidthPt(item.bottomRight, smallSize, false) : 0;
-        wrapLinesPt(item.bottomLeft, colWidth - (brW ? brW + 10 : 0), smallSize, false).forEach((bl, i) => {
-          if (cmds) {
-            pushText(cmds, bl, colX, y + smallSize - 1, smallSize, fonts.italic, mutedRgb);
-            if (i === 0 && item.bottomRight) {
-              pushText(cmds, item.bottomRight, colX + colWidth - brW, y + smallSize - 1, smallSize, fonts.italic, mutedRgb);
-            }
-          }
-          y += smallSize * 1.32;
-        });
       }
-      drawList(item.bullets, item.numbered);
-      return y - startY + 5;
+      return y - startY + (asset ? drawH + 8 : 30);
+    }
+
+    case 'table': {
+      const numCols = Math.max(
+        item.colAligns.length,
+        item.colWidthsPct?.length ?? 0,
+        ...item.rows.map((r) => r.cells.length),
+        1,
+      );
+      const weights =
+        item.colWidthsPct && item.colWidthsPct.length === numCols
+          ? item.colWidthsPct
+          : Array.from({ length: numCols }, (_, ci) => {
+              const maxLen = Math.max(
+                4,
+                ...item.rows.map((r) => (r.cells[ci]?.text ?? '').length),
+              );
+              return Math.min(40, maxLen);
+            });
+      const totalWeight = weights.reduce((a, b) => a + b, 0) || numCols;
+      const colWidths = weights.map((w) => (colWidth * w) / totalWeight);
+      const colXs: number[] = [];
+      let cxCursor = colX;
+      for (const cw of colWidths) {
+        colXs.push(cxCursor);
+        cxCursor += cw;
+      }
+
+      const tableStartY = y;
+      for (const row of item.rows) {
+        if (row.topRule && canvas) {
+          pushStrokeLine(canvas.cmds, colX, y, colX + colWidth, y, hexToRgb('#374151'), 0.65);
+        }
+        const rowTop = y + 3;
+        let maxCellH = smallSize * 1.32;
+
+        row.cells.forEach((cell, ci) => {
+          const cw = Math.max(24, (colWidths[ci] ?? colWidth / numCols) - 6);
+          const ch = layoutOrDrawRichRuns(
+            cell.runs,
+            cell.text,
+            style,
+            (colXs[ci] ?? colX) + 3,
+            rowTop,
+            cw,
+            smallSize,
+            { align: cell.align, colorHex: inkHex, onDark, lineStepMultiplier: 1.28 },
+            canvas,
+          );
+          if (ch > maxCellH) maxCellH = ch;
+        });
+
+        y = rowTop + maxCellH + 2;
+        if (row.bottomRule && canvas) {
+          pushStrokeLine(canvas.cmds, colX, y, colX + colWidth, y, hexToRgb('#374151'), 0.65);
+        }
+      }
+
+      if (item.hasVerticalBorders && canvas) {
+        const borderRgb = hexToRgb('#D1D5DB');
+        for (let ci = 1; ci < colXs.length; ci += 1) {
+          pushStrokeLine(canvas.cmds, colXs[ci], tableStartY, colXs[ci], y, borderRgb, 0.5);
+        }
+      }
+
+      return y - startY + (block.splitRole === 'first' || block.splitRole === 'middle' ? 0 : 6);
+    }
+
+    case 'columns': {
+      const gap = 10;
+      const availW = Math.max(40, colWidth - gap * Math.max(0, item.columns.length - 1));
+      let curX = colX;
+      let maxColH = 0;
+
+      item.columns.forEach((colItems, ci) => {
+        const cw = Math.max(36, availW * (item.ratios[ci] ?? 1 / item.columns.length));
+        let cy = y;
+        colItems.forEach((subItem, si) => {
+          cy += layoutOrDrawFaithfulBlock(
+            {
+              key: `${block.key}:col${ci}:${si}`,
+              kind: 'item',
+              item: subItem,
+            },
+            si,
+            headerLines,
+            style,
+            curX,
+            cy,
+            cw,
+            canvas,
+            imgCtx,
+          );
+        });
+        if (cy - y > maxColH) maxColH = cy - y;
+        curX += cw + gap;
+      });
+
+      return y - startY + maxColH + 4;
+    }
+
+    case 'subheading4': {
+      const rightLines = wrapRichRunsLines(
+        item.topRightRuns,
+        item.topRight,
+        colWidth * 0.45,
+        style,
+        bodySize,
+        { bold: true, colorHex: inkHex, onDark },
+      );
+      const trW = rightLines[0] ? measureRichLineWidth(rightLines[0]) : 0;
+      if (item.topRight) {
+        layoutOrDrawRichRuns(
+          item.topRightRuns,
+          item.topRight,
+          style,
+          colX + Math.max(0, colWidth - trW),
+          y,
+          trW + 2,
+          bodySize,
+          { bold: true, colorHex: inkHex, onDark },
+          canvas,
+        );
+      }
+      y += layoutOrDrawRichRuns(
+        item.topLeftRuns,
+        item.topLeft,
+        style,
+        colX,
+        y,
+        Math.max(60, colWidth - (trW ? trW + 10 : 0)),
+        bodySize,
+        { bold: true, colorHex: inkHex, onDark },
+        canvas,
+      );
+
+      if (item.bottomLeft || item.bottomRight) {
+        const brLines = wrapRichRunsLines(
+          item.bottomRightRuns,
+          item.bottomRight,
+          colWidth * 0.45,
+          style,
+          smallSize,
+          { italic: true, colorHex: mutedHex, onDark },
+        );
+        const brW = brLines[0] ? measureRichLineWidth(brLines[0]) : 0;
+        if (item.bottomRight) {
+          layoutOrDrawRichRuns(
+            item.bottomRightRuns,
+            item.bottomRight,
+            style,
+            colX + Math.max(0, colWidth - brW),
+            y,
+            brW + 2,
+            smallSize,
+            { italic: true, colorHex: mutedHex, onDark },
+            canvas,
+          );
+        }
+        y += layoutOrDrawRichRuns(
+          item.bottomLeftRuns,
+          item.bottomLeft,
+          style,
+          colX,
+          y,
+          Math.max(60, colWidth - (brW ? brW + 10 : 0)),
+          smallSize,
+          { italic: true, colorHex: mutedHex, onDark },
+          canvas,
+        );
+      }
+
+      drawList(item.bullets, item.bulletRuns, item.bulletLevels, item.numbered, 1);
+      return y - startY + (block.splitRole === 'first' ? 1 : 5);
     }
 
     case 'heading2col': {
-      const rw = item.rightText ? estimateTextWidthPt(item.rightText, bodySize, false) : 0;
-      wrapLinesPt(item.leftText, colWidth - (rw ? rw + 10 : 0), bodySize, true).forEach((ll, i) => {
-        if (cmds) {
-          pushText(cmds, ll, colX, y + bodySize - 1, bodySize, fonts.bold, inkRgb);
-          if (i === 0 && item.rightText) {
-            pushText(cmds, item.rightText, colX + colWidth - rw, y + bodySize - 1, bodySize, fonts.reg, inkRgb);
-          }
-        }
-        y += lineStep;
-      });
-      if (item.subtitleLeft || item.subtitleRight) {
-        const srw = item.subtitleRight ? estimateTextWidthPt(item.subtitleRight, smallSize, false) : 0;
-        wrapLinesPt(item.subtitleLeft ?? '', colWidth - (srw ? srw + 10 : 0), smallSize, false).forEach((sl, i) => {
-          if (cmds) {
-            pushText(cmds, sl, colX, y + smallSize - 1, smallSize, fonts.reg, mutedRgb);
-            if (i === 0 && item.subtitleRight) {
-              pushText(cmds, item.subtitleRight, colX + colWidth - srw, y + smallSize - 1, smallSize, fonts.reg, mutedRgb);
-            }
-          }
-          y += smallSize * 1.32;
-        });
+      const rightLines = wrapRichRunsLines(
+        item.rightRuns,
+        item.rightText,
+        colWidth * 0.45,
+        style,
+        bodySize,
+        { colorHex: mutedHex, onDark },
+      );
+      const rw = rightLines[0] ? measureRichLineWidth(rightLines[0]) : 0;
+      if (item.rightText) {
+        layoutOrDrawRichRuns(
+          item.rightRuns,
+          item.rightText,
+          style,
+          colX + Math.max(0, colWidth - rw),
+          y,
+          rw + 2,
+          bodySize,
+          { colorHex: mutedHex, onDark },
+          canvas,
+        );
       }
-      drawList(item.bullets, item.numbered);
-      return y - startY + 5;
+      y += layoutOrDrawRichRuns(
+        item.leftRuns,
+        item.leftText,
+        style,
+        colX,
+        y,
+        Math.max(60, colWidth - (rw ? rw + 10 : 0)),
+        bodySize,
+        { bold: true, colorHex: inkHex, onDark },
+        canvas,
+      );
+
+      if (item.subtitleLeft || item.subtitleRight) {
+        const srLines = wrapRichRunsLines(
+          item.subtitleRightRuns,
+          item.subtitleRight ?? '',
+          colWidth * 0.45,
+          style,
+          smallSize,
+          { colorHex: mutedHex, onDark },
+        );
+        const srw = srLines[0] ? measureRichLineWidth(srLines[0]) : 0;
+        if (item.subtitleRight) {
+          layoutOrDrawRichRuns(
+            item.subtitleRightRuns,
+            item.subtitleRight,
+            style,
+            colX + Math.max(0, colWidth - srw),
+            y,
+            srw + 2,
+            smallSize,
+            { colorHex: mutedHex, onDark },
+            canvas,
+          );
+        }
+        y += layoutOrDrawRichRuns(
+          item.subtitleLeftRuns,
+          item.subtitleLeft ?? '',
+          style,
+          colX,
+          y,
+          Math.max(60, colWidth - (srw ? srw + 10 : 0)),
+          smallSize,
+          { colorHex: mutedHex, onDark },
+          canvas,
+        );
+      }
+
+      drawList(item.bullets, item.bulletRuns, item.bulletLevels, item.numbered, 1);
+      return y - startY + (block.splitRole === 'first' ? 1 : 5);
     }
 
     case 'bullets':
-      drawList(item.bullets, item.numbered);
-      return y - startY + 4;
+      drawList(
+        item.bullets,
+        item.bulletRuns,
+        item.bulletLevels,
+        item.numbered,
+        block.listStartNum ?? 1,
+      );
+      return y - startY + (block.splitRole === 'middle' ? 1 : 4);
 
-    case 'key-value':
-      wrapLinesPt(`${item.label} ${item.value}`, colWidth, smallSize, false).forEach((kl) => {
-        if (cmds) pushText(cmds, kl, colX, y + smallSize - 1, smallSize, fonts.reg, inkRgb);
-        y += smallSize * 1.34;
-      });
+    case 'key-value': {
+      const mergedRuns: LatexInlineRun[] = [
+        ...(item.labelRuns && item.labelRuns.length > 0
+          ? item.labelRuns
+          : [{ text: item.label, bold: true }]),
+        { text: ' ' },
+        ...(item.valueRuns && item.valueRuns.length > 0
+          ? item.valueRuns
+          : [{ text: item.value }]),
+      ];
+      y += layoutOrDrawRichRuns(
+        mergedRuns,
+        `${item.label} ${item.value}`,
+        style,
+        colX,
+        y,
+        colWidth,
+        smallSize,
+        { colorHex: inkHex, onDark, lineStepMultiplier: 1.34 },
+        canvas,
+      );
       return y - startY + 2;
+    }
 
     case 'paragraph': {
-      const f = item.bold ? fonts.bold : item.italic ? fonts.italic : fonts.reg;
-      wrapLinesPt(item.text, colWidth, bodySize, Boolean(item.bold)).forEach((pl) => {
-        if (cmds) pushText(cmds, pl, colX, y + bodySize - 1, bodySize, f, inkRgb);
-        y += lineStep;
-      });
+      if (!item.text && (!item.runs || item.runs.length === 0)) return y - startY;
+      const boxPadX = item.boxed ? 6 : 0;
+      const boxPadY = item.boxed ? 4 : 0;
+      const textH = layoutOrDrawRichRuns(
+        item.runs,
+        item.text,
+        style,
+        colX + boxPadX,
+        y + boxPadY,
+        Math.max(40, colWidth - boxPadX * 2),
+        bodySize,
+        {
+          bold: Boolean(item.bold),
+          italic: Boolean(item.italic),
+          align: item.align,
+          colorHex: inkHex,
+          onDark,
+        },
+        null,
+      );
+      if (canvas && item.boxed) {
+        pushRoundedRect(
+          canvas.cmds,
+          colX,
+          y,
+          colWidth,
+          textH + boxPadY * 2,
+          3,
+          item.bgHex ? hexToRgb(item.bgHex) : undefined,
+          hexToRgb('#D1D5DB'),
+          0.6,
+        );
+      }
+      layoutOrDrawRichRuns(
+        item.runs,
+        item.text,
+        style,
+        colX + boxPadX,
+        y + boxPadY,
+        Math.max(40, colWidth - boxPadX * 2),
+        bodySize,
+        {
+          bold: Boolean(item.bold),
+          italic: Boolean(item.italic),
+          align: item.align,
+          colorHex: inkHex,
+          onDark,
+        },
+        canvas,
+      );
+      y += textH + boxPadY * 2;
       return y - startY + 4;
     }
   }
@@ -1265,10 +2480,12 @@ function layoutOrDrawFaithfulBlock(
 
 function buildFaithfulBlockList(
   sections: LatexStructuredSection[],
-  includeHeader: boolean,
+  topHeaderKind: 'header' | 'sidebar-header' | 'main-header' | null,
   prefix: string,
 ): PdfFaithfulBlock[] {
-  const blocks: PdfFaithfulBlock[] = includeHeader ? [{ key: `${prefix}:h`, kind: 'header' }] : [];
+  const blocks: PdfFaithfulBlock[] = topHeaderKind
+    ? [{ key: `${prefix}:${topHeaderKind}`, kind: topHeaderKind }]
+    : [];
   for (const sec of sections) {
     if (sec.items.length === 0) {
       blocks.push({
@@ -1280,33 +2497,203 @@ function buildFaithfulBlockList(
       });
       continue;
     }
+    let emittedInSec = 0;
+    const emitTrailingBullets = (
+      secId: string,
+      heading: string,
+      idx: number,
+      bullets: string[],
+      bulletRuns: LatexInlineRun[][] | undefined,
+      bulletLevels: number[] | undefined,
+      numbered: boolean,
+      startFrom: number,
+    ) => {
+      for (let bi = startFrom; bi < bullets.length; bi += 1) {
+        const isLast = bi === bullets.length - 1;
+        blocks.push({
+          key: `${prefix}:${secId}:${idx}:b${bi}`,
+          kind: 'item',
+          heading,
+          isFirstInSection: emittedInSec === 0,
+          listStartNum: numbered ? bi + 1 : undefined,
+          splitRole: isLast ? 'last' : 'middle',
+          item: {
+            kind: 'bullets',
+            bullets: [bullets[bi]],
+            bulletRuns: bulletRuns?.[bi] ? [bulletRuns[bi]] : undefined,
+            bulletLevels: bulletLevels?.[bi] !== undefined ? [bulletLevels[bi]] : undefined,
+            numbered,
+          },
+        });
+        emittedInSec += 1;
+      }
+    };
+
     sec.items.forEach((item, idx) => {
+      if (item.kind === 'bullets' && item.bullets.length > 1) {
+        emitTrailingBullets(
+          sec.id,
+          sec.heading,
+          idx,
+          item.bullets,
+          item.bulletRuns,
+          item.bulletLevels,
+          item.numbered,
+          0,
+        );
+        return;
+      }
+
+      if (item.kind === 'table' && item.rows.length > 1) {
+        item.rows.forEach((row, ri) => {
+          const splitRole =
+            ri === 0 ? 'first' : ri === item.rows.length - 1 ? 'last' : 'middle';
+          blocks.push({
+            key: `${prefix}:${sec.id}:${idx}:r${ri}`,
+            kind: 'item',
+            heading: sec.heading,
+            isFirstInSection: emittedInSec === 0,
+            splitRole,
+            item: { ...item, rows: [row] },
+          });
+          emittedInSec += 1;
+        });
+        return;
+      }
+
+      if (
+        (item.kind === 'subheading4' || item.kind === 'heading2col') &&
+        item.bullets.length > 1
+      ) {
+        blocks.push({
+          key: `${prefix}:${sec.id}:${idx}:head`,
+          kind: 'item',
+          heading: sec.heading,
+          isFirstInSection: emittedInSec === 0,
+          splitRole: 'first',
+          item: {
+            ...item,
+            bullets: [item.bullets[0]],
+            bulletRuns: item.bulletRuns?.[0] ? [item.bulletRuns[0]] : undefined,
+            bulletLevels: item.bulletLevels?.[0] !== undefined ? [item.bulletLevels[0]] : undefined,
+          },
+        });
+        emittedInSec += 1;
+        emitTrailingBullets(
+          sec.id,
+          sec.heading,
+          idx,
+          item.bullets,
+          item.bulletRuns,
+          item.bulletLevels,
+          item.numbered,
+          1,
+        );
+        return;
+      }
+
       blocks.push({
         key: `${prefix}:${sec.id}:${idx}`,
         kind: 'item',
         heading: sec.heading,
-        isFirstInSection: idx === 0,
+        isFirstInSection: emittedInSec === 0,
         item,
       });
+      emittedInSec += 1;
     });
   }
   return blocks;
 }
 
 /**
- * Generates an A4 multi-page vector PDF strictly faithful to written LaTeX geometry, serif/sans font, color, headers, and columns.
+ * Generates an A4 multi-page vector PDF strictly faithful to written LaTeX geometry,
+ * serif/sans/mono fonts, colors, clickable URI link annotations, tables, images, and columns.
  */
-export async function buildLatexFaithfulPdf(latexSource: string): Promise<Blob> {
-  const structured = parseLatexToStructuredDoc(latexSource);
-  const { style } = structured;
+export async function buildLatexFaithfulPdf(
+  latexSource: string,
+  projectFiles: ProjectFile[] = [],
+  photoUrl = '',
+  templateOverride?: {
+    accentHex?: string;
+    linkHex?: string;
+    isSerif?: boolean;
+    template?: TemplateId;
+    meta?: TemplateMeta;
+  },
+): Promise<Blob> {
+  const rawStructured = parseLatexToStructuredDoc(latexSource);
+  const adapted = adaptStructuredDocForTemplate(
+    rawStructured,
+    templateOverride?.template,
+    templateOverride?.meta,
+  );
+  const structured = adapted.doc;
+  const style: LatexStyleConfig = templateOverride?.template
+    ? adapted.style
+    : templateOverride
+      ? {
+          ...structured.style,
+          accentHex: templateOverride.accentHex || structured.style.accentHex,
+          linkHex: templateOverride.linkHex || structured.style.linkHex,
+          fontFamily:
+            templateOverride.isSerif !== undefined
+              ? templateOverride.isSerif
+                ? 'serif'
+                : 'sans'
+              : structured.style.fontFamily,
+        }
+      : structured.style;
   const innerWidth = A4_WIDTH_PT - style.marginLeft - style.marginRight;
   const innerHeight = A4_HEIGHT_PT - style.marginTop - style.marginBottom;
-  const colGap = 16;
-  const leftWidth = Math.round((innerWidth - colGap) * structured.leftColumnWidthRatio);
-  const rightWidth = innerWidth - colGap - leftWidth;
+  const colGap = adapted.colGap;
+  const leftWidth = adapted.leftColWidth;
+  const rightWidth = adapted.rightColWidth;
+
+  // Prepare embedded JPEG XObjects for any image assets referenced in LaTeX
+  const imageMap = buildProjectImageMap(projectFiles);
+  const embeddedImages: PdfEmbeddedImage[] = [];
+  const assetsByPath: Record<string, PdfEmbeddedImage> = {};
+  const uniqueUrls = Array.from(new Set(Object.values(imageMap)));
+  let imIndex = 1;
+  for (const dataUrl of uniqueUrls) {
+    const prepared = await prepareImageAssetForPdf(dataUrl, `Im${imIndex}`);
+    if (prepared) {
+      embeddedImages.push(prepared);
+      for (const [k, v] of Object.entries(imageMap)) {
+        if (v === dataUrl) assetsByPath[k] = prepared;
+      }
+      imIndex += 1;
+    }
+  }
+  const effectivePhotoUrl = resolveAvatarPhotoUrl(projectFiles, photoUrl);
+  let fallbackPhoto: PdfEmbeddedImage | null = null;
+  if (effectivePhotoUrl) {
+    const existing = uniqueUrls.find((u) => u === effectivePhotoUrl);
+    if (existing) {
+      fallbackPhoto =
+        Object.entries(imageMap)
+          .map(([k, v]) => (v === effectivePhotoUrl ? assetsByPath[k] : undefined))
+          .find(Boolean) ?? null;
+    } else {
+      fallbackPhoto = await prepareImageAssetForPdf(effectivePhotoUrl, `Im${imIndex}`);
+      if (fallbackPhoto) embeddedImages.push(fallbackPhoto);
+    }
+  }
+  const imgCtx: PdfImageDrawContext = { assetsByPath, fallbackPhoto };
 
   if (!structured.isTwoColumn) {
-    const blocks = buildFaithfulBlockList(structured.singleSections, true, 's');
+    const bannerH = adapted.isFullBleedSingleHeader
+      ? layoutOrDrawTemplateBannerHeader(adapted, style, null, imgCtx)
+      : 0;
+    const firstPageMax = adapted.isFullBleedSingleHeader
+      ? Math.max(180, A4_HEIGHT_PT - bannerH - 16 - style.marginBottom)
+      : innerHeight;
+
+    const blocks = buildFaithfulBlockList(
+      structured.singleSections,
+      adapted.isFullBleedSingleHeader ? null : 'header',
+      's',
+    );
     const heights: Record<string, number> = {};
     for (const b of blocks) {
       heights[b.key] = layoutOrDrawFaithfulBlock(
@@ -1318,12 +2705,19 @@ export async function buildLatexFaithfulPdf(latexSource: string): Promise<Blob> 
         style.marginTop,
         innerWidth,
         null,
+        imgCtx,
+        adapted,
+        false,
       );
     }
-    const pages = paginateBlocksByHeights(blocks, heights, innerHeight, 20);
-    const pdfPages: PdfPageCanvas[] = pages.map((pageBlocks) => {
-      const cmds: string[] = [];
+    const pages = paginateBlocksByHeights(blocks, heights, innerHeight, 26, firstPageMax);
+    const pdfPages: PdfPageCanvas[] = pages.map((pageBlocks, pIdx) => {
+      const pageCanvas: PdfPageCanvas = { cmds: [], links: [] };
       let y = style.marginTop;
+      if (pIdx === 0 && adapted.isFullBleedSingleHeader) {
+        const drawnH = layoutOrDrawTemplateBannerHeader(adapted, style, pageCanvas, imgCtx);
+        y = drawnH + 16;
+      }
       pageBlocks.forEach((b, idx) => {
         y += layoutOrDrawFaithfulBlock(
           b,
@@ -1333,12 +2727,141 @@ export async function buildLatexFaithfulPdf(latexSource: string): Promise<Blob> 
           style.marginLeft,
           y,
           innerWidth,
-          cmds,
+          pageCanvas,
+          imgCtx,
+          adapted,
+          false,
         );
       });
-      return { cmds };
+      return pageCanvas;
     });
-    return serializePdfDocument(pdfPages, null);
+    return serializePdfDocument(pdfPages, embeddedImages);
+  }
+
+  if (adapted.isTwoColSidebarTemplate) {
+    const sidePadX = 18;
+    const mainPadX = 24;
+    const sideColInnerW = Math.max(90, leftWidth - sidePadX * 2);
+    const mainColInnerW = Math.max(160, rightWidth - mainPadX * 2);
+    const twoColMaxH = A4_HEIGHT_PT - 48;
+
+    const lBlocks = buildFaithfulBlockList(structured.leftSections, 'sidebar-header', 'l');
+    const rBlocks = buildFaithfulBlockList(structured.rightSections, 'main-header', 'r');
+    const heights: Record<string, number> = {};
+
+    for (const b of lBlocks) {
+      heights[b.key] = layoutOrDrawFaithfulBlock(
+        b,
+        1,
+        structured.headerLines,
+        style,
+        sidePadX,
+        24,
+        sideColInnerW,
+        null,
+        imgCtx,
+        adapted,
+        adapted.isDarkSidebar,
+      );
+    }
+    for (const b of rBlocks) {
+      heights[b.key] = layoutOrDrawFaithfulBlock(
+        b,
+        1,
+        structured.headerLines,
+        style,
+        leftWidth + mainPadX,
+        24,
+        mainColInnerW,
+        null,
+        imgCtx,
+        adapted,
+        false,
+      );
+    }
+
+    const leftPages = paginateBlocksByHeights(lBlocks, heights, twoColMaxH, 26);
+    const rightPages = paginateBlocksByHeights(rBlocks, heights, twoColMaxH, 26);
+    const totalPages = Math.max(1, leftPages.length, rightPages.length);
+    const pdfPages: PdfPageCanvas[] = [];
+
+    for (let p = 0; p < totalPages; p += 1) {
+      const pageCanvas: PdfPageCanvas = { cmds: [], links: [] };
+      const hasLeftOnPage = (leftPages[p] ?? []).length > 0;
+
+      if (hasLeftOnPage) {
+        const bgRgb = adapted.isDarkSidebar
+          ? hexToRgb(adapted.accentHex)
+          : hexToRgb(adapted.secondaryHex);
+        pushFillRect(pageCanvas.cmds, 0, 0, leftWidth, A4_HEIGHT_PT, bgRgb);
+        if (!adapted.isDarkSidebar) {
+          pushStrokeLine(
+            pageCanvas.cmds,
+            leftWidth,
+            0,
+            leftWidth,
+            A4_HEIGHT_PT,
+            hexToRgb(adapted.accentHex),
+            0.5,
+          );
+        }
+
+        let ly = 24;
+        (leftPages[p] ?? []).forEach((b, idx) => {
+          ly += layoutOrDrawFaithfulBlock(
+            b,
+            idx,
+            structured.headerLines,
+            style,
+            sidePadX,
+            ly,
+            sideColInnerW,
+            pageCanvas,
+            imgCtx,
+            adapted,
+            adapted.isDarkSidebar,
+          );
+        });
+
+        let ry = 24;
+        (rightPages[p] ?? []).forEach((b, idx) => {
+          ry += layoutOrDrawFaithfulBlock(
+            b,
+            idx,
+            structured.headerLines,
+            style,
+            leftWidth + mainPadX,
+            ry,
+            mainColInnerW,
+            pageCanvas,
+            imgCtx,
+            adapted,
+            false,
+          );
+        });
+      } else {
+        let ry = 24;
+        (rightPages[p] ?? []).forEach((b, idx) => {
+          ry += layoutOrDrawFaithfulBlock(
+            b,
+            idx,
+            structured.headerLines,
+            style,
+            28,
+            ry,
+            A4_WIDTH_PT - 56,
+            pageCanvas,
+            imgCtx,
+            adapted,
+            false,
+          );
+        });
+      }
+
+      pdfPages.push(pageCanvas);
+    }
+
+    return serializePdfDocument(pdfPages, embeddedImages);
   }
 
   const hasTopBannerHeader = structured.leftSections.length > 0 && structured.headerLines.length > 0;
@@ -1350,14 +2873,16 @@ export async function buildLatexFaithfulPdf(latexSource: string): Promise<Blob> 
         style.marginTop,
         innerWidth,
         null,
+        structured.headerImage,
+        imgCtx,
       )
     : 0;
   const firstPageLimit = Math.max(120, innerHeight - topHeaderH);
 
-  const lBlocks = buildFaithfulBlockList(structured.leftSections, false, 'l');
+  const lBlocks = buildFaithfulBlockList(structured.leftSections, null, 'l');
   const rBlocks = buildFaithfulBlockList(
     structured.rightSections,
-    !hasTopBannerHeader && structured.headerLines.length > 0,
+    !hasTopBannerHeader && structured.headerLines.length > 0 ? 'header' : null,
     'r',
   );
   const heights: Record<string, number> = {};
@@ -1372,6 +2897,9 @@ export async function buildLatexFaithfulPdf(latexSource: string): Promise<Blob> 
       style.marginTop,
       leftWidth,
       null,
+      imgCtx,
+      adapted,
+      false,
     );
   }
   for (const b of rBlocks) {
@@ -1384,16 +2912,19 @@ export async function buildLatexFaithfulPdf(latexSource: string): Promise<Blob> 
       style.marginTop,
       rightWidth,
       null,
+      imgCtx,
+      adapted,
+      false,
     );
   }
 
-  const leftPages = paginateBlocksByHeights(lBlocks, heights, innerHeight, 20, firstPageLimit);
-  const rightPages = paginateBlocksByHeights(rBlocks, heights, innerHeight, 20, firstPageLimit);
+  const leftPages = paginateBlocksByHeights(lBlocks, heights, innerHeight, 26, firstPageLimit);
+  const rightPages = paginateBlocksByHeights(rBlocks, heights, innerHeight, 26, firstPageLimit);
   const totalPages = Math.max(1, leftPages.length, rightPages.length);
   const pdfPages: PdfPageCanvas[] = [];
 
   for (let p = 0; p < totalPages; p += 1) {
-    const cmds: string[] = [];
+    const pageCanvas: PdfPageCanvas = { cmds: [], links: [] };
     let startY = style.marginTop;
     if (p === 0 && hasTopBannerHeader) {
       startY += layoutOrDrawFaithfulHeader(
@@ -1402,7 +2933,9 @@ export async function buildLatexFaithfulPdf(latexSource: string): Promise<Blob> 
         style.marginLeft,
         startY,
         innerWidth,
-        cmds,
+        pageCanvas,
+        structured.headerImage,
+        imgCtx,
       );
     }
 
@@ -1416,7 +2949,10 @@ export async function buildLatexFaithfulPdf(latexSource: string): Promise<Blob> 
         style.marginLeft,
         ly,
         leftWidth,
-        cmds,
+        pageCanvas,
+        imgCtx,
+        adapted,
+        false,
       );
     });
 
@@ -1430,12 +2966,15 @@ export async function buildLatexFaithfulPdf(latexSource: string): Promise<Blob> 
         style.marginLeft + leftWidth + colGap,
         ry,
         rightWidth,
-        cmds,
+        pageCanvas,
+        imgCtx,
+        adapted,
+        false,
       );
     });
 
-    pdfPages.push({ cmds });
+    pdfPages.push(pageCanvas);
   }
 
-  return serializePdfDocument(pdfPages, null);
+  return serializePdfDocument(pdfPages, embeddedImages);
 }

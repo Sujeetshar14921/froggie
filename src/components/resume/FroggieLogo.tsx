@@ -19,11 +19,11 @@ export function FroggieLogo({
         'flex items-center gap-3 shrink-0 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary rounded',
         className,
       )}
-      title="Froggie — AI LaTeX Resume Studio"
-      aria-label="Froggie Home"
+      title="Froggie — AI Smart Studio"
+      aria-label="Froggie AI Smart Studio Home"
     >
       <img
-        src="/froggie_logo.png"
+        src="/froggie-logo.svg"
         alt="Froggie logo"
         width={compact ? 32 : 38}
         height={compact ? 32 : 38}
@@ -52,7 +52,7 @@ export function FroggieLogo({
                 : 'text-light-primary dark:text-dark-primary',
             )}
           >
-            ATS Smart Resume Studio
+            AI Smart Studio
           </span>
         </div>
       )}

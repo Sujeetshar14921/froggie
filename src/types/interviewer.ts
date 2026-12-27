@@ -101,6 +101,8 @@ export interface GrowthAnalyticsSnapshot {
   practicedToday: boolean;
   todayActionsCount: number;
   dailyGoalActions: number;
+  totalActiveDays?: number;
+  totalActionsCount?: number;
   resumeInitialAvgScore: number;
   resumeCurrentAvgScore: number;
   resumeFixesAppliedCount: number;
@@ -109,6 +111,7 @@ export interface GrowthAnalyticsSnapshot {
   interviewCurrentAvgPct: number;
   averageIntegrityPct: number;
   last7Days: DailyPracticeDay[];
+  activityHistory?: DailyPracticeDay[];
   recentSessions: InterviewSessionSummary[];
 }
 

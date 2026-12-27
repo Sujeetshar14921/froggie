@@ -34,21 +34,27 @@ import {
   setCompileResult,
   setPreviewStyleMode,
   undo,
+  upsertProjectImages,
 } from '../store/slices/resumeHistorySlice';
 import type { ExportFormat } from '../types/resume';
 import { getTemplateMeta, resolveResumeDocumentKind } from '../constants/templates';
 import { calculateAtsAnalysis } from '../utils/atsCalculator';
 import { cn } from '../utils/cn';
+import { encodeUploadedImageFile, sanitizeImageAssetFileName } from '../utils/imageUpload';
 import { parseLatexToResumeDocument } from '../utils/latexGenerator';
 import {
   DEFAULT_ENTRY_FILE,
+  isAvatarImagePath,
   normalizeProjectPath,
-  resolveDocumentKindFromEntryFile,
 } from '../utils/latexProject';
 import { AlertBanner } from '../components/common/AlertBanner';
 import { Button } from '../components/common/Button';
 import { ErrorBoundary } from '../components/common/ErrorBoundary';
-import { WorkspaceSkeleton } from '../components/common/LoadingOverlay';
+import {
+  MIN_LOADING_DURATION_MS,
+  useMinimumLoading,
+  WorkspaceSkeleton,
+} from '../components/common/LoadingOverlay';
 import { DownloadMenu } from '../components/resume/DownloadMenu';
 import { LatexEditorPanel } from '../components/resume/LatexEditorPanel';
 import { PreviewPane } from '../components/resume/PreviewPane';
@@ -59,12 +65,6 @@ import { TopToolbar } from '../components/resume/TopToolbar';
 const LazyGuestAuthModal = lazy(() =>
   import('../components/resume/GuestAuthModal').then((m) => ({
     default: m.GuestAuthModal,
-  })),
-);
-
-const LazyTemplatesModal = lazy(() =>
-  import('../components/templates/TemplatesModal').then((m) => ({
-    default: m.TemplatesModal,
   })),
 );
 
@@ -108,9 +108,9 @@ export function ResumeEditorPage() {
   const [exportResume, { isLoading: isExporting }] = useExportResumeMutation();
   const [triggerCompile] = useLazyCompileLatexQuery();
   const mobileZipInputRef = useRef<HTMLInputElement>(null);
+  const mobileImagesInputRef = useRef<HTMLInputElement>(null);
 
   const [mobileDownloadOpen, setMobileDownloadOpen] = useState(false);
-  const [mobileTemplatesOpen, setMobileTemplatesOpen] = useState(false);
   const [mobileAddKind, setMobileAddKind] = useState<'file' | 'folder' | null>(null);
   const [mobileAddName, setMobileAddName] = useState('');
 
@@ -121,6 +121,15 @@ export function ResumeEditorPage() {
   const pendingFileParamRef = useRef<string | null>(searchParams.get('file'));
   const handledPendingExportRef = useRef<boolean>(false);
   const saveDebounceRef = useRef<number | undefined>(undefined);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      dispatch(setRefreshingPreview(false));
+    };
+  }, [dispatch]);
 
   useClickOutside(mobileDownloadRef, mobileDownloadOpen, () => setMobileDownloadOpen(false));
 
@@ -242,12 +251,14 @@ export function ResumeEditorPage() {
   }, [present, cachedResume?.id, requestedResumeId, saveResume, dispatch]);
 
   useEffect(() => {
-    document.title = 'Froggie LaTeX — Resume Studio';
+    document.title = 'Resume Builder — Froggie AI Smart Studio';
   }, []);
 
   const handleCompileLatex = useCallback(async () => {
     if (isRefreshingPreview) return;
     dispatch(setRefreshingPreview(true));
+    const startedAt = Date.now();
+    let toastPayload: { message: string; variant: 'success' | 'error' } | null = null;
     try {
       const result = await triggerCompile({
         source: latexSource,
@@ -261,23 +272,26 @@ export function ResumeEditorPage() {
           compiledAt: result.compiledAt,
         }),
       );
-      dispatch(
-        showToast({
-          message: result.success
-            ? `Compiled ${entryFile} in ${(result.durationMs / 1000).toFixed(1)}s`
-            : result.diagnostic?.title ?? 'Compile error',
-          variant: result.success ? 'success' : 'error',
-        }),
-      );
+      toastPayload = {
+        message: result.success
+          ? `Compiled ${entryFile} in ${(result.durationMs / 1000).toFixed(1)}s`
+          : result.diagnostic?.title ?? 'Compile error',
+        variant: result.success ? 'success' : 'error',
+      };
     } catch (err) {
-      dispatch(
-        showToast({
-          message: err instanceof Error ? err.message : 'LaTeX compile failed.',
-          variant: 'error',
-        }),
-      );
+      toastPayload = {
+        message: err instanceof Error ? err.message : 'LaTeX compile failed.',
+        variant: 'error',
+      };
     } finally {
+      const remaining = MIN_LOADING_DURATION_MS - (Date.now() - startedAt);
+      if (remaining > 0) {
+        await new Promise((resolve) => window.setTimeout(resolve, remaining));
+      }
       dispatch(setRefreshingPreview(false));
+      if (isMountedRef.current && toastPayload) {
+        dispatch(showToast(toastPayload));
+      }
     }
   }, [dispatch, entryFile, isRefreshingPreview, latexSource, present.template, triggerCompile]);
 
@@ -333,7 +347,7 @@ export function ResumeEditorPage() {
       try {
         const importedDoc = await importLatexZip(file).unwrap();
         const entryPath = importedDoc.entryFile || DEFAULT_ENTRY_FILE;
-        const kind = resolveDocumentKindFromEntryFile(entryPath);
+        const kind = resolveResumeDocumentKind(importedDoc);
         const kindLabel =
           kind === 'cover-letter'
             ? 'Cover Letter'
@@ -373,6 +387,47 @@ export function ResumeEditorPage() {
       }
     },
     [dispatch, importLatexZip, setSearchParams],
+  );
+
+  const handleMobileImagesUpload = useCallback(
+    async (fileList: File[]) => {
+      if (fileList.length === 0) return;
+      const uploadedItems: Array<{ path: string; content: string }> = [];
+      for (const file of fileList) {
+        if (!file.type.startsWith('image/') && !/\.(png|jpe?g|webp|gif)$/i.test(file.name)) {
+          continue;
+        }
+        try {
+          const destPath = `assets/${sanitizeImageAssetFileName(file.name)}`;
+          const content = await encodeUploadedImageFile(file, {
+            isAvatar: isAvatarImagePath(destPath),
+          });
+          uploadedItems.push({ path: destPath, content });
+        } catch {
+          // Skip invalid files cleanly
+        }
+      }
+      if (uploadedItems.length === 0) {
+        dispatch(
+          showToast({
+            message: 'Please select valid PNG, JPG, WebP, or GIF images.',
+            variant: 'error',
+          }),
+        );
+        return;
+      }
+      dispatch(upsertProjectImages(uploadedItems));
+      dispatch(setFolderExpanded({ folder: 'assets', expanded: true }));
+      const firstManual = uploadedItems.find((it) => !isAvatarImagePath(it.path)) ?? uploadedItems[0];
+      dispatch(setActiveFilePath(firstManual.path));
+      dispatch(
+        showToast({
+          message: `Uploaded ${uploadedItems.length} image${uploadedItems.length === 1 ? '' : 's'} into assets/`,
+          variant: 'success',
+        }),
+      );
+    },
+    [dispatch],
   );
 
   useEffect(() => {
@@ -424,7 +479,12 @@ export function ResumeEditorPage() {
     setMobileAddName('');
   };
 
-  if (isLoading && hydratedIdRef.current !== requestedResumeId) {
+  const showWorkspaceLoader = useMinimumLoading(
+    isLoading && hydratedIdRef.current !== requestedResumeId,
+    MIN_LOADING_DURATION_MS,
+  );
+
+  if (showWorkspaceLoader) {
     return <WorkspaceSkeleton />;
   }
 
@@ -590,6 +650,31 @@ export function ResumeEditorPage() {
                 </div>
 
                 <div className="flex items-center justify-end gap-gutter-xs">
+                  <button
+                    type="button"
+                    onClick={() => mobileImagesInputRef.current?.click()}
+                    className="shrink-0 inline-flex items-center gap-1 px-gutter-sm py-gutter-xs rounded-full border border-dashed border-light-outline text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm"
+                  >
+                    <span className="material-symbols-outlined text-label-md" aria-hidden="true">
+                      add_photo_alternate
+                    </span>
+                    <span>Images</span>
+                  </button>
+
+                  <input
+                    ref={mobileImagesInputRef}
+                    type="file"
+                    multiple
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    className="sr-only"
+                    aria-label="Upload images"
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files ?? []);
+                      e.target.value = '';
+                      void handleMobileImagesUpload(files);
+                    }}
+                  />
+
                   <input
                     ref={mobileZipInputRef}
                     type="file"
@@ -610,15 +695,6 @@ export function ResumeEditorPage() {
                     onClick={() => mobileZipInputRef.current?.click()}
                   >
                     {isImportingZip ? 'Importing...' : 'Import .zip'}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    icon="palette"
-                    aria-label="Browse templates"
-                    onClick={() => setMobileTemplatesOpen(true)}
-                  >
-                    {serverTemplates.length > 0 ? `Templates (${serverTemplates.length})` : 'Templates'}
                   </Button>
                 </div>
               </div>
@@ -693,15 +769,6 @@ export function ResumeEditorPage() {
           </div>
         </div>
       </ErrorBoundary>
-
-      {mobileTemplatesOpen ? (
-        <Suspense fallback={null}>
-          <LazyTemplatesModal
-            open={mobileTemplatesOpen}
-            onClose={() => setMobileTemplatesOpen(false)}
-          />
-        </Suspense>
-      ) : null}
 
       {guestModalOpen ? (
         <Suspense fallback={null}>

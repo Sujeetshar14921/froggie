@@ -15,18 +15,25 @@ import type {
 import { applyServerTemplateToDocument } from '../../services/templateService';
 import { parseLatexToResumeDocument, validateLatexSource } from '../../utils/latexGenerator';
 import {
+  buildBlankCustomCoverLetterLatex,
+  buildBlankCustomResumeLatex,
   buildCoverLetterLatex,
   buildNewSectionStub,
   buildProjectFilesFromResume,
+  canApplyTemplateToEntryFile,
   COVER_LETTER_ENTRY_FILE,
   DEFAULT_ENTRY_FILE,
   ensureTexExtension,
+  findAvatarImageFile,
   insertInputIntoMain,
+  isAvatarImagePath,
+  isProjectImageFile,
   normalizeProjectPath,
   removeInputFromMain,
   resolveDocumentKindFromEntryFile,
   resolveProjectSource,
   splitMonolithicLatexIntoProject,
+  updateIncludeGraphicsInLatex,
   updateInputInMain,
 } from '../../utils/latexProject';
 
@@ -49,6 +56,33 @@ export interface ResumeHistoryState {
   lastCompileDurationMs: number;
 }
 
+export function shouldDefaultToLatexMode(
+  doc: Pick<ResumeDocument, 'template' | 'entryFile' | 'files'>,
+): boolean {
+  if (
+    doc.template === 'custom-latex' ||
+    doc.template === 'custom-cover-letter' ||
+    doc.template === 'overleaf-import'
+  ) {
+    return true;
+  }
+  const kind = resolveDocumentKindFromEntryFile(doc.entryFile);
+  if (kind !== 'resume' && kind !== 'cover-letter') return true;
+  const files = doc.files ?? [];
+  if (files.some((f) => /\.(cls|sty|def|lco)$/i.test(f.path))) return true;
+  const entry = files.find((f) => f.path === (doc.entryFile || DEFAULT_ENTRY_FILE)) ?? files[0];
+  if (
+    entry &&
+    !/^% Template:/m.test(entry.content) &&
+    /\\begin\{(?:tabular\*?|tabularx|longtable|paracol|multicols|tcolorbox)\}|\\includegraphics|\\(?:newcommand|renewcommand|def)\b/.test(
+      entry.content,
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function getEntryFilePath(doc: Pick<ResumeDocument, 'entryFile'>): string {
   return doc.entryFile || DEFAULT_ENTRY_FILE;
 }
@@ -57,7 +91,7 @@ function ensureDocFiles(doc: ResumeDocument): ResumeDocument {
   const plain = JSON.parse(JSON.stringify(doc)) as ResumeDocument;
   const entryFile = plain.entryFile || DEFAULT_ENTRY_FILE;
   plain.entryFile = entryFile;
-  plain.documentKind = resolveDocumentKindFromEntryFile(entryFile);
+  plain.documentKind = resolveResumeDocumentKind(plain);
   if (!plain.files || plain.files.length === 0) {
     const built = buildProjectFilesFromResume(plain);
     plain.files = built.files;
@@ -73,7 +107,7 @@ function compileProjectSnapshot(
   syncParsedData = true,
 ): void {
   const entryFile = getEntryFilePath(candidateDoc);
-  const derivedKind = resolveDocumentKindFromEntryFile(entryFile);
+  const derivedKind = resolveResumeDocumentKind(candidateDoc);
   const normalizedDoc: ResumeDocument = {
     ...candidateDoc,
     entryFile,
@@ -138,7 +172,7 @@ const resumeHistorySlice = createSlice({
       const hydrated = ensureDocFiles(action.payload);
       state.past = [];
       state.future = [];
-      state.previewStyleMode = 'template';
+      state.previewStyleMode = shouldDefaultToLatexMode(hydrated) ? 'latex' : 'template';
       compileProjectSnapshot(state, hydrated, true);
     },
 
@@ -249,23 +283,44 @@ const resumeHistorySlice = createSlice({
       if (files.some((f) => f.path.toLowerCase() === newPath.toLowerCase())) return;
 
       const entryPath = getEntryFilePath(curDoc);
+      const renamedTargetFile = files.find((f) => f.path === oldPath);
+      const isImageRename = Boolean(renamedTargetFile && isProjectImageFile(renamedTargetFile));
+
       const nextFiles = files.map((file) => {
         if (file.path === oldPath) {
           return { ...file, path: newPath };
         }
-        if (file.path === entryPath) {
+        if (isImageRename && !isProjectImageFile(file)) {
+          return {
+            ...file,
+            content: updateIncludeGraphicsInLatex(file.content, oldPath, newPath),
+          };
+        }
+        if (!isImageRename && file.path === entryPath) {
           return { ...file, content: updateInputInMain(file.content, oldPath, newPath) };
         }
         return file;
       });
 
-      const nextEntry = oldPath === entryPath ? newPath : entryPath;
-      const nextKind = resolveDocumentKindFromEntryFile(nextEntry);
+      const nextEntry = !isImageRename && oldPath === entryPath ? newPath : entryPath;
+      const nextKind = resolveResumeDocumentKind({
+        ...curDoc,
+        entryFile: nextEntry,
+        files: nextFiles,
+      });
       const lastSlash = newPath.lastIndexOf('/');
       const folders = [...(curDoc.folders ?? [])];
       if (lastSlash > 0) {
         const parent = newPath.slice(0, lastSlash);
         if (!folders.includes(parent)) folders.push(parent);
+      }
+
+      if (isImageRename && renamedTargetFile) {
+        if (isAvatarImagePath(newPath)) {
+          curDoc.data.personal.photoUrl = renamedTargetFile.content;
+        } else if (isAvatarImagePath(oldPath)) {
+          curDoc.data.personal.photoUrl = findAvatarImageFile(nextFiles)?.content ?? '';
+        }
       }
 
       pushSnapshot(state, {
@@ -297,7 +352,9 @@ const resumeHistorySlice = createSlice({
       const files: ProjectFile[] = (curDoc.files ?? []).map((f) => {
         if (f.path.startsWith(`${oldFolder}/`)) {
           const updatedPath = `${newFolder}${f.path.slice(oldFolder.length)}`;
-          entryContent = updateInputInMain(entryContent, f.path, updatedPath);
+          if (!isProjectImageFile(f)) {
+            entryContent = updateInputInMain(entryContent, f.path, updatedPath);
+          }
           return { ...f, path: updatedPath };
         }
         return f;
@@ -321,13 +378,18 @@ const resumeHistorySlice = createSlice({
       const entryPath = getEntryFilePath(curDoc);
       if (target === entryPath) return;
 
+      const removedFile = (curDoc.files ?? []).find((f) => f.path === target);
       const nextFiles = (curDoc.files ?? [])
         .filter((f) => f.path !== target)
         .map((f) =>
-          f.path === entryPath
+          f.path === entryPath && (!removedFile || !isProjectImageFile(removedFile))
             ? { ...f, content: removeInputFromMain(f.content, target) }
             : f,
         );
+
+      if (removedFile && isAvatarImagePath(removedFile.path)) {
+        curDoc.data.personal.photoUrl = findAvatarImageFile(nextFiles)?.content ?? '';
+      }
 
       pushSnapshot(state, {
         ...curDoc,
@@ -343,10 +405,14 @@ const resumeHistorySlice = createSlice({
       const entryPath = getEntryFilePath(curDoc);
       let entryContent = (curDoc.files ?? []).find((f) => f.path === entryPath)?.content ?? '';
 
+      let removedAvatar = false;
       const remainingFiles = (curDoc.files ?? []).filter((f) => {
         const inside = f.path.startsWith(`${targetFolder}/`) && f.path !== entryPath;
         if (inside) {
-          entryContent = removeInputFromMain(entryContent, f.path);
+          if (isAvatarImagePath(f.path)) removedAvatar = true;
+          if (!isProjectImageFile(f)) {
+            entryContent = removeInputFromMain(entryContent, f.path);
+          }
           return false;
         }
         return true;
@@ -358,6 +424,10 @@ const resumeHistorySlice = createSlice({
       const nextFolders = (curDoc.folders ?? []).filter(
         (f) => f !== targetFolder && !f.startsWith(`${targetFolder}/`),
       );
+
+      if (removedAvatar) {
+        curDoc.data.personal.photoUrl = findAvatarImageFile(nextFiles)?.content ?? '';
+      }
 
       pushSnapshot(state, {
         ...curDoc,
@@ -405,11 +475,16 @@ const resumeHistorySlice = createSlice({
 
     updateResumeTitle(state, action: PayloadAction<string>) {
       const curDoc = JSON.parse(JSON.stringify(current(state.present))) as ResumeDocument;
+      const nextTitle = action.payload;
       pushSnapshot(
         state,
         {
           ...curDoc,
-          title: action.payload,
+          title: nextTitle,
+          documentKind: resolveResumeDocumentKind({
+            ...curDoc,
+            title: nextTitle,
+          }),
           updatedAt: new Date().toISOString(),
         },
         false,
@@ -418,13 +493,16 @@ const resumeHistorySlice = createSlice({
 
     updateTemplate(state, action: PayloadAction<TemplateId>) {
       const curDoc = JSON.parse(JSON.stringify(current(state.present))) as ResumeDocument;
-      if (
-        resolveResumeDocumentKind(curDoc) !== resolveTemplateDocumentKind(action.payload)
-      ) {
+      const curKind = resolveResumeDocumentKind(curDoc);
+      const tplKind = resolveTemplateDocumentKind(action.payload);
+      const entryPath = getEntryFilePath(curDoc);
+      if (!canApplyTemplateToEntryFile(entryPath, tplKind)) {
+        return;
+      }
+      if ((curKind === 'resume' || curKind === 'cover-letter') && curKind !== tplKind) {
         return;
       }
       const meta = getTemplateMeta(action.payload);
-      const entryPath = getEntryFilePath(curDoc);
       const files = (curDoc.files ?? []).map((f) => {
         if (f.path !== entryPath) return f;
         if (/^% Template:.*$/m.test(f.content)) {
@@ -440,11 +518,12 @@ const resumeHistorySlice = createSlice({
         state,
         {
           ...curDoc,
+          documentKind: curKind === 'resume' || curKind === 'cover-letter' ? curKind : tplKind,
           template: action.payload,
           files,
           updatedAt: new Date().toISOString(),
         },
-        false,
+        true,
       );
     },
 
@@ -455,13 +534,62 @@ const resumeHistorySlice = createSlice({
       pushSnapshot(state, curDoc, false);
     },
 
+    upsertProjectImages(
+      state,
+      action: PayloadAction<Array<{ path: string; content: string }>>,
+    ) {
+      if (!Array.isArray(action.payload) || action.payload.length === 0) return;
+      const curDoc = JSON.parse(JSON.stringify(current(state.present))) as ResumeDocument;
+      const files = [...(curDoc.files ?? [])];
+      const folders = new Set<string>(curDoc.folders ?? ['sections']);
+      let latestAvatarUrl: string | undefined;
+
+      for (const rawItem of action.payload) {
+        const cleanPath = ensureTexExtension(normalizeProjectPath(rawItem.path));
+        if (!cleanPath || !rawItem.content.startsWith('data:image/')) continue;
+
+        const lastSlash = cleanPath.lastIndexOf('/');
+        if (lastSlash > 0) {
+          folders.add(cleanPath.slice(0, lastSlash));
+        }
+
+        const existingIdx = files.findIndex(
+          (f) => normalizeProjectPath(f.path).toLowerCase() === cleanPath.toLowerCase(),
+        );
+        if (existingIdx >= 0) {
+          files[existingIdx] = { path: cleanPath, content: rawItem.content };
+        } else {
+          files.push({ path: cleanPath, content: rawItem.content });
+        }
+
+        if (isAvatarImagePath(cleanPath)) {
+          latestAvatarUrl = rawItem.content;
+        }
+      }
+
+      if (latestAvatarUrl !== undefined) {
+        curDoc.data.personal.photoUrl = latestAvatarUrl;
+      }
+
+      pushSnapshot(
+        state,
+        {
+          ...curDoc,
+          files,
+          folders: Array.from(folders),
+          updatedAt: new Date().toISOString(),
+        },
+        false,
+      );
+    },
+
     applyAtsFixToProject(state, action: PayloadAction<ResumeDocument>) {
       const updatedDoc = JSON.parse(JSON.stringify(action.payload)) as ResumeDocument;
       const built = buildProjectFilesFromResume(updatedDoc);
       updatedDoc.files = built.files;
       updatedDoc.folders = built.folders;
       updatedDoc.entryFile = updatedDoc.entryFile || DEFAULT_ENTRY_FILE;
-      updatedDoc.documentKind = resolveDocumentKindFromEntryFile(updatedDoc.entryFile);
+      updatedDoc.documentKind = resolveResumeDocumentKind(updatedDoc);
       updatedDoc.updatedAt = new Date().toISOString();
       pushSnapshot(state, updatedDoc, false);
     },
@@ -499,8 +627,43 @@ const resumeHistorySlice = createSlice({
             },
           },
         };
-        state.previewStyleMode = 'template';
+        state.previewStyleMode =
+          state.present.template === 'custom-cover-letter' ? 'latex' : 'template';
         pushSnapshot(state, freshCover, false);
+        return;
+      }
+
+      if (state.present.template === 'custom-latex') {
+        const freshCustom: ResumeDocument = {
+          ...ensureDocFiles(INITIAL_RESUME_DOCUMENT),
+          id: state.present.id,
+          title: state.present.title,
+          documentKind: 'resume',
+          template: 'custom-latex',
+          entryFile: DEFAULT_ENTRY_FILE,
+          folders: ['sections'],
+          files: [
+            {
+              path: DEFAULT_ENTRY_FILE,
+              content: buildBlankCustomResumeLatex({
+                fullName: state.present.data.personal.fullName,
+                email: state.present.data.personal.email,
+              }),
+            },
+          ],
+          data: {
+            ...INITIAL_RESUME_DOCUMENT.data,
+            personal: {
+              ...INITIAL_RESUME_DOCUMENT.data.personal,
+              fullName: state.present.data.personal.fullName,
+              email: state.present.data.personal.email,
+              phone: state.present.data.personal.phone,
+              photoUrl: state.present.data.personal.photoUrl,
+            },
+          },
+        };
+        state.previewStyleMode = 'latex';
+        pushSnapshot(state, freshCustom, false);
         return;
       }
 
@@ -510,8 +673,44 @@ const resumeHistorySlice = createSlice({
       fresh.documentKind = 'resume';
       fresh.template = state.present.template;
       fresh.data.personal.photoUrl = state.present.data.personal.photoUrl;
-      state.previewStyleMode = 'template';
+      state.previewStyleMode = shouldDefaultToLatexMode(fresh) ? 'latex' : 'template';
       pushSnapshot(state, fresh, false);
+    },
+
+    startBlankCustomProject(
+      state,
+      action: PayloadAction<{ documentKind: 'resume' | 'cover-letter' }>,
+    ) {
+      const kind = action.payload.documentKind;
+      const entry = kind === 'cover-letter' ? COVER_LETTER_ENTRY_FILE : DEFAULT_ENTRY_FILE;
+      const personal = state.present.data.personal;
+      const source =
+        kind === 'cover-letter'
+          ? buildBlankCustomCoverLetterLatex({ fullName: personal.fullName, email: personal.email })
+          : buildBlankCustomResumeLatex({ fullName: personal.fullName, email: personal.email });
+      const blankDoc: ResumeDocument = {
+        ...ensureDocFiles(INITIAL_RESUME_DOCUMENT),
+        id: state.present.id,
+        title: state.present.title,
+        documentKind: kind,
+        template: kind === 'cover-letter' ? 'custom-cover-letter' : 'custom-latex',
+        entryFile: entry,
+        folders: ['sections'],
+        files: [{ path: entry, content: source }],
+        data: {
+          ...INITIAL_RESUME_DOCUMENT.data,
+          personal: {
+            ...INITIAL_RESUME_DOCUMENT.data.personal,
+            fullName: personal.fullName,
+            email: personal.email,
+            phone: personal.phone,
+            photoUrl: personal.photoUrl,
+          },
+        },
+        updatedAt: new Date().toISOString(),
+      };
+      state.previewStyleMode = 'latex';
+      pushSnapshot(state, blankDoc, true);
     },
 
     undo(state) {
@@ -569,7 +768,7 @@ const resumeHistorySlice = createSlice({
     ) {
       const curDoc = JSON.parse(JSON.stringify(current(state.present))) as ResumeDocument;
       const entryFile = getEntryFilePath(curDoc);
-      const derivedKind = resolveDocumentKindFromEntryFile(entryFile);
+      const derivedKind = resolveResumeDocumentKind(curDoc);
       curDoc.entryFile = entryFile;
       curDoc.documentKind = derivedKind;
 
@@ -599,16 +798,20 @@ const resumeHistorySlice = createSlice({
 
     applyServerTemplate(state, action: PayloadAction<ServerTemplateItem>) {
       const curDoc = JSON.parse(JSON.stringify(current(state.present))) as ResumeDocument;
-      if (
-        resolveResumeDocumentKind(curDoc) !== resolveTemplateDocumentKind(action.payload)
-      ) {
+      const curKind = resolveResumeDocumentKind(curDoc);
+      const tplKind = resolveTemplateDocumentKind(action.payload);
+      const entryPath = getEntryFilePath(curDoc);
+      if (!canApplyTemplateToEntryFile(entryPath, tplKind)) {
+        return;
+      }
+      if ((curKind === 'resume' || curKind === 'cover-letter') && curKind !== tplKind) {
         return;
       }
       state.past = [...state.past.slice(-(MAX_HISTORY_LENGTH - 1)), curDoc];
       state.future = [];
       state.previewStyleMode = 'template';
       const updated = applyServerTemplateToDocument(curDoc, action.payload);
-      compileProjectSnapshot(state, updated, false);
+      compileProjectSnapshot(state, updated, true);
     },
 
     loadFreshTemplateProject(state, action: PayloadAction<ServerTemplateItem>) {
@@ -657,8 +860,10 @@ export const {
   loadFreshTemplateProject,
   loadImportedZipProject,
   updatePhotoUrl,
+  upsertProjectImages,
   applyAtsFixToProject,
   resetProjectToStarter,
+  startBlankCustomProject,
   undo,
   redo,
   applyAiLatexReplacement,

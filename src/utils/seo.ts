@@ -7,13 +7,14 @@ export interface RouteSeoMeta {
 }
 
 const SITE_ORIGIN = 'https://froggie.site';
+const SITE_BANNER_URL = `${SITE_ORIGIN}/froggie-banner.png`;
 
 const DEFAULT_SEO: RouteSeoMeta = {
-  title: 'Froggie — AI LaTeX Resume Studio, ATS Checker & AI Interviewer',
+  title: 'Froggie — AI Smart Studio | Resume Builder, ATS Checker & AI Interviewer',
   description:
-    'Build ATS-friendly LaTeX resumes and cover letters in minutes with Froggie. Live LaTeX studio, 30+ templates, AI ATS score checker, JD resume tailoring, and multilingual AI mock interviews.',
+    'Froggie AI Smart Studio: build ATS-friendly LaTeX resumes and cover letters with live A4 preview, check ATS scores, tailor resumes to job descriptions, and practice AI mock interviews.',
   keywords:
-    'AI LaTeX resume builder, LaTeX resume studio, ATS resume checker, cover letter generator, AI mock interviewer, Froggie',
+    'Froggie, Froggie AI Smart Studio, AI Smart Studio, Resume Builder, ATS Checker, AI Interviewer, LaTeX resume builder, cover letter builder',
   robots: 'index, follow, max-image-preview:large',
   canonicalPath: '/',
 };
@@ -22,11 +23,11 @@ const ROUTE_SEO_MAP: Array<{ match: (path: string) => boolean; meta: RouteSeoMet
   {
     match: (p) => p === '/templates' || p.startsWith('/templates/'),
     meta: {
-      title: 'ATS LaTeX Resume & Cover Letter Templates — Froggie',
+      title: 'Templates — Froggie AI Smart Studio | Resume & Cover Letter Builder',
       description:
-        'Browse 30+ clean, modern, and photo-ready A4 LaTeX resume and cover letter templates. Instant live preview and customizable source code in Froggie Studio.',
+        'Browse 30+ clean, modern, and photo-ready A4 LaTeX resume and cover letter templates inside Froggie AI Smart Studio.',
       keywords:
-        'ATS resume templates, LaTeX resume templates, cover letter LaTeX templates, software engineer resume template, Froggie templates',
+        'Froggie AI Smart Studio, ATS resume templates, LaTeX resume templates, cover letter templates, resume builder',
       robots: 'index, follow, max-image-preview:large',
       canonicalPath: '/templates',
     },
@@ -34,11 +35,11 @@ const ROUTE_SEO_MAP: Array<{ match: (path: string) => boolean; meta: RouteSeoMet
   {
     match: (p) => p === '/resume' || p.startsWith('/resume/'),
     meta: {
-      title: 'Online LaTeX Resume & Cover Letter IDE — Froggie Studio',
+      title: 'Resume Builder & LaTeX Editor — Froggie AI Smart Studio',
       description:
-        'Write, compile, and preview modular multi-file LaTeX resumes and cover letters with instant AI error fixing, universal ATS compliance scoring, and PDF/DOCX/.tex export.',
+        'Write, compile, and preview multi-file LaTeX resumes and cover letters in Froggie AI Smart Studio with AI error fixing, ATS checks, and PDF/DOCX/.tex export.',
       keywords:
-        'online LaTeX resume editor, modular LaTeX resume IDE, fix LaTeX with AI, LaTeX PDF export, Froggie studio',
+        'Froggie AI Smart Studio, online LaTeX resume builder, multi-file LaTeX IDE, fix LaTeX with AI, PDF resume export',
       robots: 'index, follow, max-image-preview:large',
       canonicalPath: '/resume',
     },
@@ -46,11 +47,11 @@ const ROUTE_SEO_MAP: Array<{ match: (path: string) => boolean; meta: RouteSeoMet
   {
     match: (p) => p === '/ats' || p.startsWith('/ats/'),
     meta: {
-      title: 'AI ATS Resume Checker & JD Tailoring Studio — Froggie',
+      title: 'ATS Checker & JD Tailoring — Froggie AI Smart Studio',
       description:
-        'Analyze your resume against any Job Description, uncover missing keywords and weak bullets, tailor your LaTeX resume with AI, and generate matching cover letters.',
+        'Analyze your resume against any Job Description inside Froggie AI Smart Studio, fix weak bullets with AI, and generate tailored cover letters.',
       keywords:
-        'ATS resume checker, job description keyword matcher, AI resume tailoring, AI cover letter generator, ATS optimization',
+        'Froggie AI Smart Studio, ATS resume checker, job description keyword matcher, AI resume tailoring, ATS score analyzer',
       robots: 'index, follow, max-image-preview:large',
       canonicalPath: '/ats',
     },
@@ -58,11 +59,11 @@ const ROUTE_SEO_MAP: Array<{ match: (path: string) => boolean; meta: RouteSeoMet
   {
     match: (p) => p === '/interviewer' || p.startsWith('/interviewer/'),
     meta: {
-      title: 'AI Mock Interviewer (Voice, Proctored & Multi-Language) — Froggie',
+      title: 'AI Interviewer — Froggie AI Smart Studio',
       description:
-        'Practice personalized technical & introduction interviews parsed directly from your resume across 11 languages with live voice AI and anti-cheat webcam proctoring.',
+        'Practice personalized technical & introduction mock interviews parsed from your resume across 11 languages in Froggie AI Smart Studio.',
       keywords:
-        'AI mock interviewer, resume based technical interview, multilingual AI interview practice, proctored AI interview, Froggie',
+        'Froggie AI Smart Studio, AI mock interviewer, resume-based technical interview, multilingual AI interview practice',
       robots: 'index, follow, max-image-preview:large',
       canonicalPath: '/interviewer',
     },
@@ -70,10 +71,10 @@ const ROUTE_SEO_MAP: Array<{ match: (path: string) => boolean; meta: RouteSeoMet
   {
     match: (p) => p === '/signup',
     meta: {
-      title: 'Create Free Account — Froggie AI LaTeX Resume Studio',
+      title: 'Create Free Account — Froggie AI Smart Studio',
       description:
-        'Sign up for Froggie with verified Gmail/email or direct Google Sign-In to save modular LaTeX resumes, check ATS readiness, and practice AI mock interviews.',
-      keywords: 'Froggie signup, create LaTeX resume account, AI resume builder account',
+        'Create your Froggie AI Smart Studio account with email verification or Google Sign-In to build resumes, run ATS checks, and practice AI mock interviews.',
+      keywords: 'Froggie AI Smart Studio signup, Froggie account, Resume Builder ATS Checker AI Interviewer',
       robots: 'index, follow, max-image-preview:large',
       canonicalPath: '/signup',
     },
@@ -81,10 +82,10 @@ const ROUTE_SEO_MAP: Array<{ match: (path: string) => boolean; meta: RouteSeoMet
   {
     match: (p) => p === '/login',
     meta: {
-      title: 'Log In — Froggie AI LaTeX Resume Studio',
+      title: 'Sign In — Froggie AI Smart Studio',
       description:
-        'Log in to Froggie using your verified email & password or direct Google Sign-In to access your LaTeX resumes, templates, ATS reports, and interview history.',
-      keywords: 'Froggie login, Google resume workspace login',
+        'Sign in to Froggie AI Smart Studio to access your Resume Builder, ATS Checker, Templates, and AI Mock Interviewer.',
+      keywords: 'Froggie AI Smart Studio login, Froggie sign in, Google sign in',
       robots: 'index, follow, max-image-preview:large',
       canonicalPath: '/login',
     },
@@ -97,19 +98,27 @@ const ROUTE_SEO_MAP: Array<{ match: (path: string) => boolean; meta: RouteSeoMet
     match: (p) =>
       p === '/auth/callback' || p === '/forgot-password' || p === '/settings',
     meta: {
-      title: 'Account & Verification — Froggie',
-      description: 'Froggie authentication, security verification, and workspace settings.',
-      keywords: 'Froggie account settings',
+      title: 'Account & Security — Froggie AI Smart Studio',
+      description: 'Froggie AI Smart Studio authentication, password reset, and account settings.',
+      keywords: 'Froggie AI Smart Studio account settings',
       robots: 'noindex, nofollow',
       canonicalPath: '/login',
     },
   },
 ];
 
+const NOT_FOUND_SEO: RouteSeoMeta = {
+  title: '404 — Page Not Found | Froggie AI Smart Studio',
+  description: 'The requested page could not be found in Froggie AI Smart Studio.',
+  keywords: '404 not found, Froggie AI Smart Studio',
+  robots: 'noindex, nofollow',
+  canonicalPath: '/404',
+};
+
 export function resolveRouteSeo(pathname: string): RouteSeoMeta {
   const clean = pathname || '/';
   const found = ROUTE_SEO_MAP.find((entry) => entry.match(clean));
-  return found ? found.meta : DEFAULT_SEO;
+  return found ? found.meta : NOT_FOUND_SEO;
 }
 
 function upsertMetaTag(attrName: 'name' | 'property', key: string, content: string): void {
@@ -143,11 +152,16 @@ export function applyRouteSeo(pathname: string): RouteSeoMeta {
   upsertMetaTag('name', 'description', meta.description);
   upsertMetaTag('name', 'keywords', meta.keywords);
   upsertMetaTag('name', 'robots', meta.robots);
+  upsertMetaTag('name', 'thumbnail', SITE_BANNER_URL);
+  upsertMetaTag('property', 'og:site_name', 'Froggie AI Smart Studio');
   upsertMetaTag('property', 'og:title', meta.title);
   upsertMetaTag('property', 'og:description', meta.description);
   upsertMetaTag('property', 'og:url', canonicalUrl);
+  upsertMetaTag('property', 'og:image', SITE_BANNER_URL);
+  upsertMetaTag('property', 'og:image:secure_url', SITE_BANNER_URL);
   upsertMetaTag('name', 'twitter:title', meta.title);
   upsertMetaTag('name', 'twitter:description', meta.description);
+  upsertMetaTag('name', 'twitter:image', SITE_BANNER_URL);
   upsertCanonical(canonicalUrl);
   return meta;
 }

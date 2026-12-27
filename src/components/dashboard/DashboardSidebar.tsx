@@ -8,6 +8,7 @@ import { signOut } from '../../store/slices/authSlice';
 import { showToast, toggleTheme } from '../../store/slices/editorUiSlice';
 import { cn } from '../../utils/cn';
 import { Button } from '../common/Button';
+import { UserAvatar } from '../common/UserAvatar';
 import { FroggieLogo } from '../resume/FroggieLogo';
 
 export type DashboardFilterTab = 'all' | 'recent' | 'latex';
@@ -19,6 +20,8 @@ interface DashboardSidebarProps {
   latexResumesCount: number;
   activeResumeId: string;
   onCreateNew: () => void;
+  onCreateCustomResume?: () => void;
+  onCreateCustomCoverLetter?: () => void;
   onImportZip?: (file: File) => void;
   isCreating?: boolean;
   isImportingZip?: boolean;
@@ -37,6 +40,8 @@ export function DashboardSidebar({
   latexResumesCount,
   activeResumeId,
   onCreateNew,
+  onCreateCustomResume,
+  onCreateCustomCoverLetter,
   onImportZip,
   isCreating = false,
   isImportingZip = false,
@@ -119,6 +124,43 @@ export function DashboardSidebar({
         >
           {isCreating ? 'Creating...' : 'New Resume'}
         </Button>
+
+        {(onCreateCustomResume || onCreateCustomCoverLetter) ? (
+          <div className="grid grid-cols-2 gap-1.5">
+            {onCreateCustomResume ? (
+              <Button
+                variant="outline"
+                size="sm"
+                icon="code"
+                disabled={isCreating}
+                onClick={() => {
+                  onCloseMobile();
+                  onCreateCustomResume();
+                }}
+                title="Write a custom LaTeX resume from scratch without a preset template"
+                className="justify-center px-2 text-[11px]"
+              >
+                Blank LaTeX
+              </Button>
+            ) : null}
+            {onCreateCustomCoverLetter ? (
+              <Button
+                variant="outline"
+                size="sm"
+                icon="mail"
+                disabled={isCreating}
+                onClick={() => {
+                  onCloseMobile();
+                  onCreateCustomCoverLetter();
+                }}
+                title="Write a custom LaTeX cover letter from scratch without a template"
+                className="justify-center px-2 text-[11px]"
+              >
+                Cover Letter
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
 
         {onImportZip ? (
           <>
@@ -235,7 +277,11 @@ export function DashboardSidebar({
           </Link>
 
           <Link
-            to="/templates"
+            to={
+              pathname === '/resume' && activeResumeId
+                ? `/templates?resumeId=${encodeURIComponent(activeResumeId)}`
+                : '/templates'
+            }
             onClick={onCloseMobile}
             className={cn(
               'w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg font-label text-label-md transition-colors',
@@ -334,15 +380,13 @@ export function DashboardSidebar({
           <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
             settings
           </span>
-          <span>Workspace Settings</span>
+          <span>Settings</span>
         </Link>
 
         {user ? (
           <div className="px-3 py-2 rounded-lg bg-light-surface-container dark:bg-dark-surface-container flex items-center justify-between gap-2 min-w-0">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-7 h-7 rounded-full bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary font-label text-label-sm flex items-center justify-center shrink-0">
-                {user.name.slice(0, 1).toUpperCase()}
-              </div>
+              <UserAvatar user={user} size="sm" />
               <div className="min-w-0">
                 <div className="font-label text-label-sm text-light-on-surface dark:text-dark-on-surface truncate">
                   {user.name}

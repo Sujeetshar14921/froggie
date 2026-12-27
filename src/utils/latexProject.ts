@@ -5,10 +5,13 @@ import type {
   ResumeDocument,
 } from '../types/resume';
 import {
+  canApplyTemplateToEntryFile,
   COVER_LETTER_ENTRY_FILE,
   DEFAULT_ENTRY_FILE,
   ENTRY_FILE_TO_DOCUMENT_TYPE,
   getEntryFileBasename,
+  getRequiredEntryFileForKind,
+  inferDocumentKind,
   normalizeProjectPath,
   resolveDocumentKindFromEntryFile,
   RESUME_ENTRY_FILE,
@@ -20,10 +23,13 @@ import {
 import { getSectionDisplayLabel } from './sectionStatus';
 
 export {
+  canApplyTemplateToEntryFile,
   COVER_LETTER_ENTRY_FILE,
   DEFAULT_ENTRY_FILE,
   ENTRY_FILE_TO_DOCUMENT_TYPE,
   getEntryFileBasename,
+  getRequiredEntryFileForKind,
+  inferDocumentKind,
   normalizeProjectPath,
   resolveDocumentKindFromEntryFile,
   RESUME_ENTRY_FILE,
@@ -36,19 +42,30 @@ export function isStandaloneProjectFile(file: Pick<ProjectFile, 'path' | 'conten
 export function resolvePreviewDocumentSource(
   files: ProjectFile[],
   entryFile: string,
+  hints?: { title?: string; storedKind?: string },
 ): { effectiveEntry: string; source: string; documentKind: DocumentKind } {
   const targetEntry = entryFile || DEFAULT_ENTRY_FILE;
+  const source = resolveProjectSource(files, targetEntry);
   return {
     effectiveEntry: targetEntry,
-    source: resolveProjectSource(files, targetEntry),
-    documentKind: resolveDocumentKindFromEntryFile(targetEntry),
+    source,
+    documentKind: inferDocumentKind({
+      entryFile: targetEntry,
+      title: hints?.title,
+      latexContent: source,
+      storedKind: hints?.storedKind,
+    }),
   };
 }
 
 export function ensureTexExtension(path: string): string {
   const normalized = normalizeProjectPath(path);
   if (!normalized) return 'untitled.tex';
-  return /\.(tex|cls|sty|bib)$/i.test(normalized) ? normalized : `${normalized}.tex`;
+  return /\.(tex|ltx|cls|sty|bib|bst|txt|md|cfg|def|lco|ldf|png|jpe?g|webp|gif|svg)$/i.test(
+    normalized,
+  )
+    ? normalized
+    : `${normalized}.tex`;
 }
 
 function slugifySectionFileName(heading: string): string {
@@ -102,32 +119,278 @@ export function buildProjectFilesFromResume(doc: ResumeDocument): {
   };
 }
 
+export function isProjectImageFile(file: Pick<ProjectFile, 'path' | 'content'>): boolean {
+  return (
+    /^data:image\/[a-zA-Z0-9.+-]+;base64,/i.test(file.content ?? '') ||
+    /\.(png|jpe?g|webp|gif|svg)$/i.test(file.path ?? '')
+  );
+}
+
+/**
+ * Checks whether a project asset path is designated as the template profile avatar (`avatar.jpg`, `avatar.png`, etc.).
+ */
+export function isAvatarImagePath(filePath: string): boolean {
+  const base = normalizeProjectPath(filePath).split('/').pop() ?? '';
+  return /^avatar\.(png|jpe?g|webp|gif|svg)$/i.test(base);
+}
+
+/**
+ * Finds the project's template profile avatar image file (`avatar.jpg` / `avatar.png` / etc.).
+ */
+export function findAvatarImageFile(files: ProjectFile[]): ProjectFile | undefined {
+  const avatars = files.filter(
+    (f) => isAvatarImagePath(f.path) && (f.content ?? '').startsWith('data:image/'),
+  );
+  if (avatars.length === 0) return undefined;
+  return (
+    avatars.find((f) => /^(?:assets\/)?avatar\.(png|jpe?g|webp)$/i.test(normalizeProjectPath(f.path))) ??
+    avatars[0]
+  );
+}
+
+/**
+ * Resolves the effective profile picture URL for photo templates (`avatar.*` file takes precedence unless explicitly overridden by a matching uploaded avatar).
+ */
+export function resolveAvatarPhotoUrl(files: ProjectFile[], fallbackPhotoUrl = ''): string {
+  const avatars = files.filter(
+    (f) => isAvatarImagePath(f.path) && (f.content ?? '').startsWith('data:image/'),
+  );
+  if (fallbackPhotoUrl && avatars.some((a) => a.content === fallbackPhotoUrl)) {
+    return fallbackPhotoUrl;
+  }
+  const primary = findAvatarImageFile(files);
+  if (primary) return primary.content;
+  return fallbackPhotoUrl || '';
+}
+
+/**
+ * Builds a lookup table from normalized asset path / basename / stem -> image data URL
+ * so `\includegraphics{...}` resolves project images consistently in preview & PDF export.
+ */
+export function buildProjectImageMap(files: ProjectFile[]): Record<string, string> {
+  const map: Record<string, string> = {};
+  for (const file of files) {
+    if (!isProjectImageFile(file) || !file.content.startsWith('data:image/')) continue;
+    const norm = normalizeProjectPath(file.path).toLowerCase();
+    const withoutExt = norm.replace(/\.[^.]+$/, '');
+    const base = norm.split('/').pop() ?? norm;
+    const baseNoExt = base.replace(/\.[^.]+$/, '');
+    for (const key of [norm, withoutExt, base, baseNoExt]) {
+      if (key && !map[key]) {
+        map[key] = file.content;
+      }
+    }
+  }
+  return map;
+}
+
+const EXPLICIT_AVATAR_REF_REGEX =
+  /^(?:.*\/)?(?:portrait|avatar|headshot|profile[-_ ]?(?:photo|pic|img|image))(?:\.[^.]+)?$/i;
+
+/**
+ * Resolves `\includegraphics{rawPath}` strictly against uploaded project images;
+ * only explicit avatar/portrait references fall back to the template avatar.
+ */
+export function resolveProjectImageAssetUrl(
+  rawPath: string,
+  imageMap: Record<string, string>,
+  fallbackPhotoUrl?: string,
+): string | null {
+  const cleanRaw = rawPath.trim().replace(/^["']|["']$/g, '');
+  const norm = normalizeProjectPath(cleanRaw).toLowerCase();
+  if (!norm) return fallbackPhotoUrl || null;
+  const noExt = norm.replace(/\.[^.]+$/, '');
+  const base = norm.split('/').pop() ?? norm;
+  const baseNoExt = base.replace(/\.[^.]+$/, '');
+  for (const candidate of [norm, noExt, base, baseNoExt]) {
+    if (imageMap[candidate]) return imageMap[candidate];
+  }
+  if (fallbackPhotoUrl && EXPLICIT_AVATAR_REF_REGEX.test(norm)) {
+    return fallbackPhotoUrl;
+  }
+  return null;
+}
+
+/**
+ * Rewrites matching `\includegraphics[...]{oldPath}` directives inside LaTeX source when an asset is renamed.
+ */
+export function updateIncludeGraphicsInLatex(
+  content: string,
+  oldPath: string,
+  newPath: string,
+): string {
+  const normOld = normalizeProjectPath(oldPath);
+  const oldBase = normOld.split('/').pop() ?? normOld;
+  const normNew = normalizeProjectPath(newPath);
+  return content.replace(
+    /(\\includegraphics(?:\[[^\]]*\])?\{)([^}]+)(\})/g,
+    (full, prefix: string, rawTarget: string, suffix: string) => {
+      const targetNorm = normalizeProjectPath(rawTarget.trim()).toLowerCase();
+      if (targetNorm === normOld.toLowerCase() || targetNorm === oldBase.toLowerCase()) {
+        return `${prefix}${normNew}${suffix}`;
+      }
+      return full;
+    },
+  );
+}
+
+function getParentDirectory(filePath: string): string {
+  const norm = normalizeProjectPath(filePath);
+  const slash = norm.lastIndexOf('/');
+  return slash > 0 ? norm.slice(0, slash) : '';
+}
+
 function findMatchingProjectFile(
   files: ProjectFile[],
   rawTarget: string,
+  fromFilePath?: string,
 ): ProjectFile | undefined {
   const clean = normalizeProjectPath(rawTarget);
-  const candidates = [clean, `${clean}.tex`];
+  if (!clean) return undefined;
+  const dir = fromFilePath ? getParentDirectory(fromFilePath) : '';
+  const candidates: string[] = [];
+  if (dir && !clean.startsWith(`${dir}/`)) {
+    candidates.push(`${dir}/${clean}`, `${dir}/${clean}.tex`);
+  }
+  candidates.push(clean, `${clean}.tex`, `${clean}.ltx`);
   for (const c of candidates) {
-    const found = files.find((f) => normalizeProjectPath(f.path).toLowerCase() === c.toLowerCase());
+    const found = files.find(
+      (f) => !isProjectImageFile(f) && normalizeProjectPath(f.path).toLowerCase() === c.toLowerCase(),
+    );
     if (found) return found;
   }
   return undefined;
 }
 
+function unwrapSubfileDocument(content: string): string {
+  const docMatch = content.match(/\\begin\{document\}([\s\S]*?)\\end\{document\}/);
+  return docMatch ? docMatch[1].trim() : content;
+}
+
+function extractBalancedBraceBlock(source: string, startBraceIndex: number): number {
+  let depth = 0;
+  for (let i = startBraceIndex; i < source.length; i += 1) {
+    if (source[i] === '\\' && i + 1 < source.length) {
+      i += 1;
+      continue;
+    }
+    if (source[i] === '{') depth += 1;
+    else if (source[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function extractStyleMacroDefinitions(styleFiles: ProjectFile[]): string {
+  const chunks: string[] = [];
+  const defStartRegex =
+    /\\(?:newcommand|renewcommand|providecommand|newenvironment|renewenvironment|definecolor|colorlet|DeclareRobustCommand)\*?(?=[{\s\\[])/g;
+
+  for (const styleFile of styleFiles) {
+    const src = styleFile.content.replace(/\r\n?/g, '\n');
+    let match: RegExpExecArray | null;
+    defStartRegex.lastIndex = 0;
+    while ((match = defStartRegex.exec(src)) !== null) {
+      const cmdStart = match.index;
+      // Skip commented lines
+      const lineStart = src.lastIndexOf('\n', cmdStart) + 1;
+      if (/^\s*%/.test(src.slice(lineStart, cmdStart))) continue;
+
+      let cursor = cmdStart + match[0].length;
+      const maxScanEnd = Math.min(src.length, cmdStart + 4000);
+      let argsToRead = match[0].includes('environment') ? 3 : match[0].includes('definecolor') ? 3 : 2;
+      if (match[0].includes('colorlet')) argsToRead = 2;
+
+      // Consume target command token for `\newcommand\foo` without braces
+      while (cursor < maxScanEnd && /\s/.test(src[cursor])) cursor += 1;
+      if (cursor < maxScanEnd && src[cursor] === '\\') {
+        cursor += 1;
+        while (cursor < maxScanEnd && /[a-zA-Z@]/.test(src[cursor])) cursor += 1;
+        argsToRead -= 1;
+      }
+
+      let bracesRead = 0;
+      let valid = true;
+      while (bracesRead < argsToRead && cursor < maxScanEnd) {
+        while (cursor < maxScanEnd && /[\s]/.test(src[cursor])) cursor += 1;
+        if (src[cursor] === '[') {
+          const closeBracket = src.indexOf(']', cursor);
+          if (closeBracket < 0 || closeBracket > maxScanEnd) {
+            valid = false;
+            break;
+          }
+          cursor = closeBracket + 1;
+          continue;
+        }
+        if (src[cursor] === '{') {
+          const closeBrace = extractBalancedBraceBlock(src, cursor);
+          if (closeBrace < 0) {
+            valid = false;
+            break;
+          }
+          cursor = closeBrace + 1;
+          bracesRead += 1;
+          continue;
+        }
+        valid = false;
+        break;
+      }
+
+      if (valid && bracesRead >= argsToRead) {
+        chunks.push(src.slice(cmdStart, cursor));
+        defStartRegex.lastIndex = cursor;
+      }
+    }
+  }
+
+  return chunks.join('\n');
+}
+
+function collectStyleFilesForEntry(files: ProjectFile[], entryContent: string): ProjectFile[] {
+  const styleCandidates = files.filter(
+    (f) => !isProjectImageFile(f) && /\.(cls|sty|def|cfg|lco)$/i.test(f.path),
+  );
+  if (styleCandidates.length === 0) return [];
+
+  const referencedNames = new Set<string>();
+  const refRegex = /\\(?:documentclass|usepackage|LoadClass|RequirePackage)(?:\[[^\]]*\])?\{([^}]+)\}/g;
+  let m: RegExpExecArray | null;
+  while ((m = refRegex.exec(entryContent)) !== null) {
+    for (const part of m[1].split(',')) {
+      const clean = normalizeProjectPath(part).replace(/\.(cls|sty)$/i, '').toLowerCase();
+      if (clean) referencedNames.add(clean);
+    }
+  }
+
+  const matched = styleCandidates.filter((f) => {
+    const stem = normalizeProjectPath(f.path)
+      .split('/')
+      .pop()!
+      .replace(/\.(cls|sty|def|cfg|lco)$/i, '')
+      .toLowerCase();
+    return referencedNames.has(stem) || referencedNames.size === 0;
+  });
+
+  return matched.length > 0 ? matched : styleCandidates;
+}
+
 /**
- * Recursively resolves modular LaTeX \input{...} and \include{...} directives from entryFile.
+ * Recursively resolves modular LaTeX `\input{...}`, `\include{...}`, and `\subfile{...}`
+ * directives from entryFile, plus custom macro/color definitions from local `.cls`/`.sty` files.
  */
 export function resolveProjectSource(
   files: ProjectFile[],
   entryFile = DEFAULT_ENTRY_FILE,
 ): string {
+  const textFiles = files.filter((f) => !isProjectImageFile(f));
   const root =
-    findMatchingProjectFile(files, entryFile) ??
-    files[0];
+    findMatchingProjectFile(textFiles, entryFile) ??
+    textFiles[0];
   if (!root) return '';
 
-  const visit = (file: ProjectFile, stack: Set<string>): string => {
+  const visit = (file: ProjectFile, stack: Set<string>, isSubfile = false): string => {
     const normalizedPath = normalizeProjectPath(file.path).toLowerCase();
     if (stack.has(normalizedPath)) {
       return `% Skipped circular \\input{${file.path}}`;
@@ -135,24 +398,55 @@ export function resolveProjectSource(
     const nextStack = new Set(stack);
     nextStack.add(normalizedPath);
 
-    return file.content.replace(
-      /^([ \t]*)\\(?:input|include)\{([^}]+)\}/gm,
-      (full, indent: string, target: string) => {
-        const trimmedTarget = target.trim();
-        const child = findMatchingProjectFile(files, trimmedTarget);
-        if (!child) return full;
-        const resolvedChild = visit(child, nextStack).trimEnd();
-        return indent
-          ? resolvedChild
-              .split('\n')
-              .map((line) => `${indent}${line}`)
-              .join('\n')
-          : resolvedChild;
-      },
-    );
+    const rawBody = isSubfile ? unwrapSubfileDocument(file.content) : file.content;
+
+    return rawBody
+      .split('\n')
+      .map((line) => {
+        // Ignore full-line comments when expanding file includes
+        if (/^\s*%/.test(line)) return line;
+        return line.replace(
+          /^([ \t]*)\\(input|include|subfile)\{([^}]+)\}|\\(input|include|subfile)\{([^}]+)\}/g,
+          (
+            full,
+            indent: string | undefined,
+            cmdLead: string | undefined,
+            targetLead: string | undefined,
+            cmdInline: string | undefined,
+            targetInline: string | undefined,
+          ) => {
+            const cmd = cmdLead ?? cmdInline ?? 'input';
+            const trimmedTarget = (targetLead ?? targetInline ?? '').trim();
+            const child = findMatchingProjectFile(textFiles, trimmedTarget, file.path);
+            if (!child) return full;
+            const resolvedChild = visit(child, nextStack, cmd === 'subfile').trimEnd();
+            if (indent) {
+              return resolvedChild
+                .split('\n')
+                .map((childLine) => `${indent}${childLine}`)
+                .join('\n');
+            }
+            return resolvedChild;
+          },
+        );
+      })
+      .join('\n');
   };
 
-  return visit(root, new Set<string>());
+  let resolved = visit(root, new Set<string>(), false);
+
+  const styleDefs = extractStyleMacroDefinitions(collectStyleFilesForEntry(textFiles, resolved));
+  if (styleDefs.trim()) {
+    const beginDocIdx = resolved.indexOf('\\begin{document}');
+    const injected = `\n% --- Resolved local .cls/.sty macros ---\n${styleDefs}\n`;
+    if (beginDocIdx >= 0) {
+      resolved = `${resolved.slice(0, beginDocIdx)}${injected}${resolved.slice(beginDocIdx)}`;
+    } else {
+      resolved = `${injected}${resolved}`;
+    }
+  }
+
+  return resolved;
 }
 
 /**
@@ -167,10 +461,10 @@ export function isFileIncludedInEntry(
   if (norm === normalizeProjectPath(entryFile).toLowerCase()) return true;
   const entry = findMatchingProjectFile(files, entryFile);
   if (!entry) return false;
-  const pattern = /\\(?:input|include)\{([^}]+)\}/g;
+  const pattern = /\\(?:input|include|subfile)\{([^}]+)\}/g;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(entry.content)) !== null) {
-    const resolved = findMatchingProjectFile(files, match[1]);
+    const resolved = findMatchingProjectFile(files, match[1], entry.path);
     if (resolved && normalizeProjectPath(resolved.path).toLowerCase() === norm) {
       return true;
     }
@@ -191,6 +485,7 @@ export function extractProjectOutline(
     /\\(?:section\*?|Section|cvsection|cvSection|rSection|ressection|resumeSection|resheading|sectiontitle|sectionheading|mysection|cvheading|begin\{(?:rSection|cvsection|cvSection|resumeSection)\})\{([^}]*)\}/;
 
   const scanFile = (file: ProjectFile) => {
+    if (isProjectImageFile(file)) return;
     const key = normalizeProjectPath(file.path).toLowerCase();
     if (visited.has(key)) return;
     visited.add(key);
@@ -201,9 +496,9 @@ export function extractProjectOutline(
       const trimmed = line.trim();
       if (trimmed.startsWith('%')) continue;
 
-      const inputMatch = line.match(/\\(?:input|include)\{([^}]+)\}/);
+      const inputMatch = line.match(/\\(?:input|include|subfile)\{([^}]+)\}/);
       if (inputMatch) {
-        const child = findMatchingProjectFile(files, inputMatch[1]);
+        const child = findMatchingProjectFile(files, inputMatch[1], file.path);
         if (child) scanFile(child);
         continue;
       }
@@ -418,6 +713,88 @@ export function buildCoverLetterLatex(options: BuildCoverLetterLatexOptions): st
     ...bodyParagraphs,
     '',
     'Sincerely, \\\\',
+    `\\textbf{${name}}`,
+    '',
+    '\\end{document}',
+    '',
+  ].join('\n');
+}
+
+export function buildBlankCustomResumeLatex(options?: {
+  fullName?: string;
+  email?: string;
+}): string {
+  const name = escapeTexInline(options?.fullName?.trim() || 'Your Name');
+  const emailRaw = (options?.email?.trim() || 'you@example.com').replace(/\\([&%$#_{}])/g, '$1');
+  return [
+    '% Custom Froggie LaTeX Resume (Template-Free)',
+    '\\documentclass[10pt,a4paper]{article}',
+    '\\usepackage[margin=0.6in]{geometry}',
+    '\\usepackage{xcolor}',
+    '\\usepackage[hidelinks]{hyperref}',
+    '\\definecolor{accent}{HTML}{1E3A5F}',
+    '\\hypersetup{colorlinks=true,urlcolor=accent}',
+    '',
+    '\\begin{document}',
+    '',
+    '\\begin{center}',
+    `  {\\LARGE \\textbf{\\textcolor{accent}{${name}}}} \\\\[4pt]`,
+    `  \\href{mailto:${emailRaw}}{${escapeTexInline(emailRaw)}} $|$ \\href{https://github.com/username}{GitHub} $|$ \\href{https://linkedin.com/in/username}{LinkedIn}`,
+    '\\end{center}',
+    '',
+    '\\section*{Summary}',
+    'Write any custom LaTeX structure here — single or multi-column, tables, links, colors, or page breaks.',
+    '',
+    '\\section*{Experience}',
+    '\\textbf{Role Title} $|$ \\href{https://company.com}{Company Name} \\hfill Jan 2025 -- Present',
+    '\\begin{itemize}',
+    '  \\item Supports \\textbf{bold}, \\textit{italic}, \\underline{underline}, \\texttt{code}, \\textcolor{accent}{color}, and clickable \\href{https://example.com}{links}.',
+    '\\end{itemize}',
+    '',
+    '\\end{document}',
+    '',
+  ].join('\n');
+}
+
+export function buildBlankCustomCoverLetterLatex(options?: {
+  fullName?: string;
+  email?: string;
+}): string {
+  const name = escapeTexInline(options?.fullName?.trim() || 'Your Name');
+  const emailRaw = (options?.email?.trim() || 'you@example.com').replace(/\\([&%$#_{}])/g, '$1');
+  const todayStr = new Date().toLocaleDateString('en-US', {
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  });
+  return [
+    '% Custom Froggie LaTeX Cover Letter (Template-Free)',
+    '\\documentclass[11pt,a4paper]{article}',
+    '\\usepackage[margin=0.8in]{geometry}',
+    '\\usepackage{xcolor}',
+    '\\usepackage{hyperref}',
+    '\\definecolor{accent}{HTML}{1E3A5F}',
+    '\\hypersetup{colorlinks=true,urlcolor=accent}',
+    '',
+    '\\begin{document}',
+    '',
+    '\\begin{flushleft}',
+    `  {\\LARGE \\textbf{\\textcolor{accent}{${name}}}} \\\\[3pt]`,
+    `  \\href{mailto:${emailRaw}}{${escapeTexInline(emailRaw)}} $|$ \\href{https://yourportfolio.com}{Portfolio}`,
+    '\\end{flushleft}',
+    '\\hrule',
+    '\\medskip',
+    '',
+    todayStr,
+    '',
+    '\\textbf{Hiring Manager} \\\\',
+    'Company Name',
+    '',
+    'Dear Hiring Manager,',
+    '',
+    'Write your custom cover letter freely using any LaTeX elements — clickable links like \\href{https://github.com/username}{GitHub}, \\textbf{bold emphasis}, bullet lists, or custom spacing.',
+    '',
+    'Sincerely, \\\\[8pt]',
     `\\textbf{${name}}`,
     '',
     '\\end{document}',

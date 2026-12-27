@@ -5,7 +5,7 @@ import { AlertBanner } from '../components/common/AlertBanner';
 import { Button } from '../components/common/Button';
 import { EmptyState } from '../components/common/EmptyState';
 import { ErrorBoundary } from '../components/common/ErrorBoundary';
-import { WorkspaceSkeleton } from '../components/common/LoadingOverlay';
+import { MinDurationSuspense } from '../components/common/LoadingOverlay';
 import { DashboardSidebar } from '../components/dashboard/DashboardSidebar';
 import { AtsInputsPanel } from '../components/ats/AtsInputsPanel';
 import { AtsKeywordGrid } from '../components/ats/AtsKeywordGrid';
@@ -161,7 +161,7 @@ export function AtsCheckerPage() {
   });
 
   useEffect(() => {
-    document.title = 'Froggie AI ATS Checker';
+    document.title = 'ATS Checker — Froggie AI Smart Studio';
   }, []);
 
   useEffect(() => {
@@ -1094,22 +1094,18 @@ export function AtsCheckerPage() {
                       ) : null}
                     </div>
 
-                    <Suspense
-                      fallback={
-                        <div className="lg:col-span-4">
-                          <WorkspaceSkeleton />
-                        </div>
-                      }
-                    >
-                      <LazyAtsPreviewPanel
-                        doc={activeDoc}
-                        parsedEntities={comparison.parsedEntities}
-                        plainTextPreview={comparison.plainTextPreview}
-                        pdfAudit={comparison.pdfAudit}
-                        engineMeta={comparison.engineMeta}
-                        className={mobileTab === 'recruiter' ? 'flex' : 'hidden lg:flex'}
-                      />
-                    </Suspense>
+                    <div className="lg:col-span-4">
+                      <MinDurationSuspense fullscreen={false}>
+                        <LazyAtsPreviewPanel
+                          doc={activeDoc}
+                          parsedEntities={comparison.parsedEntities}
+                          plainTextPreview={comparison.plainTextPreview}
+                          pdfAudit={comparison.pdfAudit}
+                          engineMeta={comparison.engineMeta}
+                          className={mobileTab === 'recruiter' ? 'flex' : 'hidden lg:flex'}
+                        />
+                      </MinDurationSuspense>
+                    </div>
                   </section>
                 </div>
               ) : null}

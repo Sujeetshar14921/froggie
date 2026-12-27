@@ -1,6 +1,9 @@
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense, useEffect, useRef } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
-import { useAppSelector } from '../../store';
+import { apiFetchJson } from '../../services/apiClient';
+import { useAppDispatch, useAppSelector } from '../../store';
+import { setAuthenticatedUser } from '../../store/slices/authSlice';
+import type { AuthUser } from '../../types/auth';
 import { cn } from '../../utils/cn';
 import { applyRouteSeo } from '../../utils/seo';
 import { ToastBanner } from '../common/ToastBanner';
@@ -10,10 +13,12 @@ const LazyGmailLoginModal = lazy(() =>
 );
 
 export function AppLayout() {
+  const dispatch = useAppDispatch();
   const theme = useAppSelector((state) => state.editorUi.theme);
-  const gmailModalOpen = useAppSelector((state) => state.auth.gmailModalOpen);
+  const { gmailModalOpen, isAuthenticated, user } = useAppSelector((state) => state.auth);
   const { pathname } = useLocation();
   const isLockedWorkspace = pathname === '/resume' || pathname.startsWith('/resume/');
+  const hydratedAvatarForUserRef = useRef<string | null>(null);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -22,6 +27,26 @@ export function AppLayout() {
   useEffect(() => {
     applyRouteSeo(pathname);
   }, [pathname]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !user || user.avatarUrl || hydratedAvatarForUserRef.current === user.id) {
+      return;
+    }
+    hydratedAvatarForUserRef.current = user.id;
+    let cancelled = false;
+    void apiFetchJson<{ user: AuthUser }>('/api/auth/me')
+      .then((res) => {
+        if (!cancelled && res?.user?.avatarUrl) {
+          dispatch(setAuthenticatedUser(res.user));
+        }
+      })
+      .catch(() => {
+        // Ignore network/offline errors cleanly
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [dispatch, isAuthenticated, user]);
 
   return (
     <div

@@ -44,7 +44,7 @@ export function ProctorCameraPanel({
     return (
       <aside
         aria-label="Camera Proctor Status"
-        className="rounded-2xl border border-dashed border-light-outline-variant/70 dark:border-dark-outline-variant/70 px-3.5 py-2.5 text-[11px] font-label text-light-on-surface-variant dark:text-dark-on-surface-variant flex items-center gap-2"
+        className="rounded-2xl border border-dashed border-light-outline-variant/70 dark:border-dark-outline-variant/70 bg-light-surface-container-low/90 dark:bg-dark-surface-container-low/90 backdrop-blur-sm shadow-sm px-3.5 py-2.5 text-[11px] font-label text-light-on-surface-variant dark:text-dark-on-surface-variant flex items-center gap-2"
       >
         <span className="material-symbols-outlined text-[16px] opacity-70" aria-hidden="true">
           videocam_off

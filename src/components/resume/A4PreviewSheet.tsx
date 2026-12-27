@@ -6,25 +6,30 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from 'react';
 import { getTemplateMeta, getTemplateStyleFlags } from '../../constants/templates';
 import type {
   BuiltinSectionId,
+  ProjectFile,
   ResumeFormValues,
   SectionId,
   TemplateId,
   TemplateMeta,
 } from '../../types/resume';
 import { cn } from '../../utils/cn';
+import { resolveAvatarPhotoUrl } from '../../utils/latexProject';
+import { sanitizeLatexHrefUrl } from '../../utils/latexRichText';
 import {
   A4_HEIGHT_PT,
   A4_WIDTH_PT,
   buildDocumentBlocks,
   getA4PageMetrics,
-  paginateBlocksByHeights,
   type ResumeLayoutBlock,
 } from '../../utils/resumeLayout';
 import { getSectionDisplayLabel } from '../../utils/sectionStatus';
+import { LatexFaithfulSheet } from './LatexFaithfulSheet';
+import { useFontsReady, usePageScale } from './usePageScale';
 
 interface A4PreviewSheetProps {
   data: ResumeFormValues;
@@ -32,8 +37,64 @@ interface A4PreviewSheetProps {
   sectionLabels?: Partial<Record<BuiltinSectionId, string>>;
   template: TemplateId;
   templateMeta?: TemplateMeta;
+  latexSource?: string;
+  projectFiles?: ProjectFile[];
   zoom?: number;
   onPageCountChange?: (count: number) => void;
+  /** Gallery mode: first page only, fitted to width. */
+  thumbnail?: boolean;
+}
+
+const NO_LABELS: Partial<Record<BuiltinSectionId, string>> = {};
+const NO_FILES: ProjectFile[] = [];
+
+function hasCustomStructuralLatex(latexSource?: string, projectFiles?: ProjectFile[]): boolean {
+  if (!latexSource?.trim()) return false;
+  if ((projectFiles ?? []).some((f) => /\.(cls|sty|def|lco)$/i.test(f.path))) {
+    return true;
+  }
+  if (
+    /\\begin\{(?:tabular\*?|tabularx|longtable|paracol|multicols|tcolorbox)\}|\\includegraphics|\\(?:cvitem|cvline|cvdoubleitem|cventry|datedsubsection|datedline|makecvtitle|makecvheader|newpage|pagebreak|clearpage)\b/.test(
+      latexSource,
+    )
+  ) {
+    return true;
+  }
+  const bodyIdx = latexSource.indexOf('\\begin{document}');
+  const bodySlice = bodyIdx >= 0 ? latexSource.slice(bodyIdx) : latexSource;
+  return /\\section\*?\{[\s\S]*\\begin\{minipage\}/.test(bodySlice);
+}
+
+function renderClickableUrls(text: string, linkColor: string): ReactNode {
+  if (!text || !/(?:https?:\/\/|mailto:|www\.)/i.test(text)) return text;
+  const rx = /(https?:\/\/[^\s<>()]+|mailto:[^\s<>()]+|www\.[^\s<>()]+\.[^\s<>()]+)/gi;
+  const out: ReactNode[] = [];
+  let last = 0;
+  let match: RegExpExecArray | null;
+  let keyIdx = 0;
+  while ((match = rx.exec(text)) !== null) {
+    if (match.index > last) out.push(text.slice(last, match.index));
+    const safeUrl = sanitizeLatexHrefUrl(match[0]);
+    if (safeUrl) {
+      out.push(
+        <a
+          key={`u-${keyIdx++}`}
+          href={safeUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline underline-offset-2 hover:opacity-75"
+          style={{ color: linkColor }}
+        >
+          {match[0]}
+        </a>,
+      );
+    } else {
+      out.push(match[0]);
+    }
+    last = rx.lastIndex;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
 }
 
 function AvatarBadge({
@@ -80,35 +141,71 @@ function AvatarBadge({
   );
 }
 
-interface PaginationState {
-  signature: string;
-  singlePages: ResumeLayoutBlock[][];
-  leftPages: ResumeLayoutBlock[][];
-  rightPages: ResumeLayoutBlock[][];
+/** Smallest piece that can move to the next page: a heading, an entry title, one bullet. */
+interface Unit {
+  key: string;
+  node: ReactNode;
+  gap: number;
+  secId?: SectionId;
+  isHeading?: boolean;
+  keepWithNext?: boolean;
 }
 
-function buildPageSignature(
-  single: ResumeLayoutBlock[][],
-  left: ResumeLayoutBlock[][],
-  right: ResumeLayoutBlock[][],
-): string {
-  const ser = (pages: ResumeLayoutBlock[][]) =>
-    pages.map((p) => p.map((b) => b.key).join(',')).join('|');
-  return `${ser(single)}::${ser(left)}::${ser(right)}`;
+/** A measured unit, or a repeated "(cont.)" heading at the top of a page. */
+type Slot = { unit: number } | { cont: SectionId };
+
+function paginate(units: Unit[], heights: number[], firstMax: number, max: number): Slot[][] {
+  const pages: Slot[][] = [[]];
+  let used = 0;
+  const headingHeight = (secId: SectionId) =>
+    heights[units.findIndex((u) => u.isHeading && u.secId === secId)] ?? 0;
+
+  for (let start = 0; start < units.length;) {
+    let end = start;
+    while (units[end].keepWithNext && end < units.length - 1) end += 1;
+    let needed = -units[end].gap; // trailing space may hang off the page
+    for (let i = start; i <= end; i += 1) needed += heights[i];
+
+    const limit = pages.length === 1 ? firstMax : max;
+    if (pages[pages.length - 1].length > 0 && used + needed > limit) {
+      pages.push([]);
+      used = 0;
+      const { secId, isHeading } = units[start];
+      if (secId && !isHeading) {
+        pages[pages.length - 1].push({ cont: secId });
+        used = headingHeight(secId);
+      }
+    }
+    for (let i = start; i <= end; i += 1) {
+      pages[pages.length - 1].push({ unit: i });
+      used += heights[i];
+    }
+    start = end + 1;
+  }
+  return pages;
 }
+
+const splitLines = (text = '') =>
+  text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
 
 export const A4PreviewSheet = memo(function A4PreviewSheet({
   data,
   sectionOrder,
-  sectionLabels = {},
+  sectionLabels = NO_LABELS,
   template,
   templateMeta: propMeta,
+  latexSource,
+  projectFiles = NO_FILES,
   zoom = 95,
   onPageCountChange,
+  thumbnail = false,
 }: A4PreviewSheetProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
+  const [containerRef, effectiveScale] = usePageScale(zoom, thumbnail);
+  useFontsReady(); // re-renders, and so re-measures, once web fonts load
   const measureRef = useRef<HTMLDivElement>(null);
-  const [containerWidth, setContainerWidth] = useState<number>(0);
 
   const meta = propMeta ?? getTemplateMeta(template);
   const metrics = useMemo(() => getA4PageMetrics(template), [template]);
@@ -129,6 +226,10 @@ export const A4PreviewSheet = memo(function A4PreviewSheet({
   } = data;
 
   const docContext = useMemo(() => ({ sectionLabels, data }), [sectionLabels, data]);
+  const effectivePhotoUrl = useMemo(
+    () => resolveAvatarPhotoUrl(projectFiles, personal.photoUrl),
+    [projectFiles, personal.photoUrl],
+  );
 
   const {
     isCompact,
@@ -146,10 +247,58 @@ export const A4PreviewSheet = memo(function A4PreviewSheet({
     ? 'Georgia, Cambria, "Times New Roman", serif'
     : 'Inter, ui-sans-serif, system-ui, sans-serif';
 
-  const linkText = links.map((l) => l.label).filter(Boolean).join('  •  ');
-  const contactJoined = [personal.email, personal.phone, personal.location, linkText]
-    .filter(Boolean)
-    .join('  •  ');
+  const linkColor = accent !== '#171D16' ? accent : '#1D4ED8';
+
+  const renderContactLine = (onDark = false) => {
+    const colorHex = onDark ? '#FFFFFF' : linkColor;
+    const parts: ReactNode[] = [];
+    const pushItem = (node: ReactNode, key: string) => {
+      if (parts.length > 0) {
+        parts.push(
+          <span key={`sep-${key}`} className="mx-1.5 opacity-70" aria-hidden="true">
+            •
+          </span>,
+        );
+      }
+      parts.push(<span key={key}>{node}</span>);
+    };
+    if (personal.email) {
+      pushItem(
+        <a
+          href={`mailto:${personal.email}`}
+          className="underline underline-offset-2 hover:opacity-80"
+          style={{ color: colorHex }}
+        >
+          {personal.email}
+        </a>,
+        'email',
+      );
+    }
+    if (personal.phone) pushItem(personal.phone, 'phone');
+    if (personal.location) pushItem(personal.location, 'loc');
+    links.forEach((l, i) => {
+      const safe = sanitizeLatexHrefUrl(l.url || l.label);
+      const label = l.label || l.url;
+      if (!label) return;
+      pushItem(
+        safe ? (
+          <a
+            href={safe}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline underline-offset-2 hover:opacity-80"
+            style={{ color: colorHex }}
+          >
+            {label}
+          </a>
+        ) : (
+          label
+        ),
+        `lnk-${i}`,
+      );
+    });
+    return parts;
+  };
 
   const { isTwoCol, singleBlocks, leftBlocks, rightBlocks } = useMemo(
     () => buildDocumentBlocks({ template, sectionOrder, data }),
@@ -161,106 +310,6 @@ export const A4PreviewSheet = memo(function A4PreviewSheet({
     [isFullBleedSingleHeader, singleBlocks],
   );
 
-  const [pagination, setPagination] = useState<PaginationState>(() => ({
-    signature: '',
-    singlePages: [singleBodyBlocks],
-    leftPages: [leftBlocks],
-    rightPages: [rightBlocks],
-  }));
-
-  useEffect(() => {
-    const node = containerRef.current;
-    if (!node) return;
-    const updateWidth = () => {
-      setContainerWidth(node.clientWidth);
-    };
-    updateWidth();
-    const observer = new ResizeObserver(updateWidth);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-
-  const twoColLeftMeasureWidth = Math.max(120, metrics.leftColWidth - 40);
-  const twoColRightMeasureWidth = Math.max(240, metrics.rightColWidth - 48);
-  const twoColInnerHeight = A4_HEIGHT_PT - 48;
-
-  useLayoutEffect(() => {
-    const root = measureRef.current;
-    if (!root) return;
-
-    const heights: Record<string, number> = {};
-    const nodes = root.querySelectorAll<HTMLElement>('[data-measure-key]');
-    nodes.forEach((el) => {
-      const key = el.dataset.measureKey;
-      if (!key) return;
-      const styles = window.getComputedStyle(el);
-      const marginBottom = parseFloat(styles.marginBottom || '0') || 0;
-      const marginTop = parseFloat(styles.marginTop || '0') || 0;
-      heights[key] = Math.ceil(el.getBoundingClientRect().height + marginBottom + marginTop);
-    });
-
-    const headerMeasure = root.querySelector<HTMLElement>('[data-measure-full-header]');
-    const fullHeaderH = headerMeasure
-      ? Math.ceil(headerMeasure.getBoundingClientRect().height)
-      : 0;
-
-    const firstSingleMaxH = isFullBleedSingleHeader
-      ? Math.max(180, A4_HEIGHT_PT - fullHeaderH - 18 - metrics.margin)
-      : metrics.innerHeight;
-
-    const singlePages = isTwoCol
-      ? [[]]
-      : paginateBlocksByHeights(
-          singleBodyBlocks,
-          heights,
-          metrics.innerHeight,
-          18,
-          firstSingleMaxH,
-        );
-    const leftPages = isTwoCol
-      ? paginateBlocksByHeights(leftBlocks, heights, twoColInnerHeight)
-      : [[]];
-    const rightPages = isTwoCol
-      ? paginateBlocksByHeights(rightBlocks, heights, twoColInnerHeight)
-      : [[]];
-
-    const signature = buildPageSignature(singlePages, leftPages, rightPages);
-    setPagination((prev) =>
-      prev.signature === signature
-        ? prev
-        : { signature, singlePages, leftPages, rightPages },
-    );
-  }, [
-    isTwoCol,
-    isFullBleedSingleHeader,
-    singleBodyBlocks,
-    leftBlocks,
-    rightBlocks,
-    metrics.innerHeight,
-    metrics.margin,
-    twoColInnerHeight,
-    template,
-    data,
-    sectionOrder,
-    sectionLabels,
-  ]);
-
-  const pageCount = isTwoCol
-    ? Math.max(1, pagination.leftPages.length, pagination.rightPages.length)
-    : Math.max(1, pagination.singlePages.length);
-
-  useEffect(() => {
-    onPageCountChange?.(pageCount);
-  }, [pageCount, onPageCountChange]);
-
-  const effectiveScale = useMemo(() => {
-    if (containerWidth <= 0) return zoom / 100;
-    const fitScale = Math.max(0.32, (containerWidth - 12) / A4_WIDTH_PT);
-    if (containerWidth < 500) {
-      return Math.min(fitScale, zoom / 100);
-    }
-    return Math.min(1, fitScale) * (zoom / 100);
-  }, [containerWidth, zoom]);
 
   const renderSectionHeading = (
     secId: SectionId,
@@ -301,11 +350,11 @@ export const A4PreviewSheet = memo(function A4PreviewSheet({
             {personal.headline ? (
               <p className="text-[10px] text-white/90 mt-1">{personal.headline}</p>
             ) : null}
-            <p className="text-[8.8px] text-white/85 mt-1.5 break-words">{contactJoined}</p>
+            <p className="text-[8.8px] text-white/90 mt-1.5 break-words">{renderContactLine(true)}</p>
           </div>
           {meta.supportsPhoto ? (
             <AvatarBadge
-              photoUrl={personal.photoUrl}
+              photoUrl={effectivePhotoUrl}
               fullName={personal.fullName}
               borderHex="#FFFFFF"
               darkBg
@@ -335,11 +384,11 @@ export const A4PreviewSheet = memo(function A4PreviewSheet({
             {personal.headline ? (
               <p className="text-[10px] text-slate-600 mt-1">{personal.headline}</p>
             ) : null}
-            <p className="text-[8.8px] text-slate-500 mt-1.5 break-words">{contactJoined}</p>
+            <p className="text-[8.8px] text-slate-600 mt-1.5 break-words">{renderContactLine(false)}</p>
           </div>
           {meta.supportsPhoto ? (
             <AvatarBadge
-              photoUrl={personal.photoUrl}
+              photoUrl={effectivePhotoUrl}
               fullName={personal.fullName}
               shape={isPlum ? 'rounded' : 'circle'}
               borderHex={accent}
@@ -370,7 +419,7 @@ export const A4PreviewSheet = memo(function A4PreviewSheet({
           {personal.headline ? (
             <p className="text-[10px] text-slate-700 mt-0.5">{personal.headline}</p>
           ) : null}
-          <p className="text-[8.8px] text-slate-600 mt-1 break-words">{contactJoined}</p>
+          <p className="text-[8.8px] text-slate-600 mt-1 break-words">{renderContactLine(false)}</p>
         </header>
       </div>
     );
@@ -404,23 +453,16 @@ export const A4PreviewSheet = memo(function A4PreviewSheet({
         {personal.headline ? (
           <p className="text-[9.8px] text-slate-600 mt-0.5">{personal.headline}</p>
         ) : null}
-        <p className="text-[8.8px] text-slate-500 mt-1 break-words">{contactJoined}</p>
+        <p className="text-[8.8px] text-slate-600 mt-1 break-words">{renderContactLine(false)}</p>
       </header>
     );
   };
 
-  const renderBlock = (
-    block: ResumeLayoutBlock,
-    blockIndexOnPage: number,
-    options?: { headingHex?: string; onDark?: boolean },
-  ) => {
-    const bodyTextSize = isCompact ? 'text-[9px]' : 'text-[9.5px]';
-    const smallTextSize = isCompact ? 'text-[8.5px]' : 'text-[9px]';
-    const mutedClass = options?.onDark ? 'text-white/85' : 'text-slate-600';
-
+  const renderHeaderBlock = (block: ResumeLayoutBlock): ReactNode => {
+    const mutedClass = isDarkSidebar && block.kind === 'sidebar-header' ? 'text-white/85' : 'text-slate-600';
     if (block.kind === 'header') {
       return (
-        <div key={block.key} data-measure-key={block.key}>
+        <div>
           {renderStandardSingleHeader()}
         </div>
       );
@@ -428,11 +470,11 @@ export const A4PreviewSheet = memo(function A4PreviewSheet({
 
     if (block.kind === 'sidebar-header') {
       return (
-        <div key={block.key} data-measure-key={block.key} className="mb-4">
+        <div className="mb-4">
           {meta.supportsPhoto ? (
             <div className="flex justify-center mb-3.5 pt-1">
               <AvatarBadge
-                photoUrl={personal.photoUrl}
+                photoUrl={effectivePhotoUrl}
                 fullName={personal.fullName}
                 borderHex={accent}
                 secondaryHex="#FFFFFF"
@@ -450,14 +492,34 @@ export const A4PreviewSheet = memo(function A4PreviewSheet({
             >
               Contact
             </h2>
-            {personal.email ? <span className={mutedClass}>{personal.email}</span> : null}
+            {personal.email ? (
+              <a
+                href={`mailto:${personal.email}`}
+                className={cn(mutedClass, 'underline underline-offset-2 hover:opacity-80')}
+              >
+                {personal.email}
+              </a>
+            ) : null}
             {personal.phone ? <span className={mutedClass}>{personal.phone}</span> : null}
             {personal.location ? <span className={mutedClass}>{personal.location}</span> : null}
-            {links.map((l, idx) => (
-              <span key={idx} className={mutedClass}>
-                {l.label}
-              </span>
-            ))}
+            {links.map((l, idx) => {
+              const safe = sanitizeLatexHrefUrl(l.url || l.label);
+              return safe ? (
+                <a
+                  key={idx}
+                  href={safe}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={cn(mutedClass, 'underline underline-offset-2 hover:opacity-80')}
+                >
+                  {l.label || l.url}
+                </a>
+              ) : (
+                <span key={idx} className={mutedClass}>
+                  {l.label}
+                </span>
+              );
+            })}
           </div>
         </div>
       );
@@ -465,7 +527,7 @@ export const A4PreviewSheet = memo(function A4PreviewSheet({
 
     if (block.kind === 'main-header') {
       return (
-        <div key={block.key} data-measure-key={block.key}>
+        <div>
           <header className="mb-3.5 pb-2.5 border-b-2" style={{ borderColor: `${accent}45` }}>
             <h1
               className="text-[19.5px] font-bold tracking-tight leading-tight"
@@ -481,209 +543,243 @@ export const A4PreviewSheet = memo(function A4PreviewSheet({
       );
     }
 
-    if (block.kind === 'section-full') {
-      if (block.secId === 'summary') {
-        return (
-          <div key={block.key} data-measure-key={block.key} className="mb-3">
-            {renderSectionHeading('summary', options)}
-            <p className={cn(bodyTextSize, 'leading-[1.42]', options?.onDark ? 'text-white/95' : 'text-slate-700')}>
-              {summary}
-            </p>
-          </div>
-        );
-      }
-
-      if (block.secId === 'skills') {
-        return (
-          <div key={block.key} data-measure-key={block.key} className="mb-3">
-            {renderSectionHeading('skills', options)}
-            <div className={cn(smallTextSize, 'leading-[1.42] space-y-0.5', mutedClass)}>
-              {skills.languages ? (
-                <div>
-                  <strong className={options?.onDark ? 'text-white' : 'text-slate-900'}>
-                    Languages:
-                  </strong>{' '}
-                  {skills.languages}
-                </div>
-              ) : null}
-              {skills.frameworks ? (
-                <div>
-                  <strong className={options?.onDark ? 'text-white' : 'text-slate-900'}>
-                    Frameworks:
-                  </strong>{' '}
-                  {skills.frameworks}
-                </div>
-              ) : null}
-              {skills.tools ? (
-                <div>
-                  <strong className={options?.onDark ? 'text-white' : 'text-slate-900'}>
-                    Tools:
-                  </strong>{' '}
-                  {skills.tools}
-                </div>
-              ) : null}
-            </div>
-          </div>
-        );
-      }
-
-      const customItem = custom.find((c) => `custom:${c.id}` === block.secId);
-      if (!customItem) return null;
-      return (
-        <div key={block.key} data-measure-key={block.key} className="mb-3">
-          {renderSectionHeading(block.secId, options)}
-          <p className={cn(bodyTextSize, 'leading-[1.42] whitespace-pre-line', mutedClass)}>
-            {customItem.items}
-          </p>
-        </div>
-      );
-    }
-
-    if (block.kind === 'custom-line') {
-      const showHeading = block.isFirstInSection || blockIndexOnPage === 0;
-      return (
-        <div
-          key={block.key}
-          data-measure-key={block.key}
-          className={block.isBullet ? 'mb-1' : 'mb-1.5'}
-        >
-          {showHeading
-            ? renderSectionHeading(block.secId, {
-                ...options,
-                continued: !block.isFirstInSection && blockIndexOnPage === 0,
-              })
-            : null}
-          {block.isBullet ? (
-            <div className={cn('pl-2.5 flex items-start gap-1.5 leading-[1.38]', smallTextSize, mutedClass)}>
-              <span aria-hidden="true">•</span>
-              <span>{block.text.replace(/^[•-]\s*/, '')}</span>
-            </div>
-          ) : (
-            <p className={cn(bodyTextSize, 'font-semibold leading-[1.38]')}>{block.text}</p>
-          )}
-        </div>
-      );
-    }
-
-    const showHeading = block.isFirstInSection || blockIndexOnPage === 0;
-    const headingNode = showHeading
-      ? renderSectionHeading(block.secId, {
-          ...options,
-          continued: !block.isFirstInSection && blockIndexOnPage === 0,
-        })
-      : null;
-
-    switch (block.secId) {
-      case 'education': {
-        const edu = education[block.itemIndex];
-        if (!edu) return null;
-        return (
-          <div key={block.key} data-measure-key={block.key} className="mb-2.5">
-            {headingNode}
-            <div className={cn('flex justify-between font-semibold gap-2', bodyTextSize)}>
-              <span>{edu.school}</span>
-              <span className={cn('shrink-0 font-normal', mutedClass)}>{edu.period}</span>
-            </div>
-            <div className={cn('flex justify-between gap-2 mt-0.5', smallTextSize, mutedClass)}>
-              <span>{edu.degree}</span>
-              {edu.gpa ? <span className="shrink-0">GPA: {edu.gpa}</span> : null}
-            </div>
-          </div>
-        );
-      }
-
-      case 'experience': {
-        const exp = experience[block.itemIndex];
-        if (!exp) return null;
-        const bulletLines = exp.bullets
-          .split('\n')
-          .map((l) => l.trim())
-          .filter(Boolean);
-        return (
-          <div key={block.key} data-measure-key={block.key} className="mb-2.5">
-            {headingNode}
-            <div className={cn('flex justify-between font-semibold gap-2', bodyTextSize)}>
-              <span className="text-slate-900">
-                {exp.role}
-                {exp.company ? ` — ${exp.company}` : ''}
-              </span>
-              <span className="shrink-0 font-normal text-slate-500">{exp.period}</span>
-            </div>
-            {bulletLines.length > 0 ? (
-              <ul className={cn('list-disc pl-4 leading-[1.38] mt-1 text-slate-700', smallTextSize)}>
-                {bulletLines.map((b, bIdx) => (
-                  <li key={bIdx}>{b}</li>
-                ))}
-              </ul>
-            ) : null}
-          </div>
-        );
-      }
-
-      case 'projects': {
-        const proj = projects[block.itemIndex];
-        if (!proj) return null;
-        const bulletLines = proj.bullets
-          ? proj.bullets
-              .split('\n')
-              .map((l) => l.trim())
-              .filter(Boolean)
-          : [];
-        return (
-          <div key={block.key} data-measure-key={block.key} className="mb-2.5">
-            {headingNode}
-            <div className={cn('flex justify-between font-semibold gap-2', bodyTextSize)}>
-              <span className="text-slate-900">{proj.name}</span>
-              <span className="font-normal text-slate-500 shrink-0">{proj.stack}</span>
-            </div>
-            {bulletLines.length > 1 ? (
-              <ul className={cn('list-disc pl-4 leading-[1.38] mt-1 text-slate-700', smallTextSize)}>
-                {bulletLines.map((b, bIdx) => (
-                  <li key={bIdx}>{b}</li>
-                ))}
-              </ul>
-            ) : proj.bullets ? (
-              <p className={cn('leading-[1.38] mt-0.5 text-slate-700', smallTextSize)}>
-                {proj.bullets}
-              </p>
-            ) : null}
-          </div>
-        );
-      }
-
-      case 'certifications': {
-        const cert = certifications[block.itemIndex];
-        if (!cert) return null;
-        return (
-          <div key={block.key} data-measure-key={block.key} className={cn('mb-1.5', smallTextSize, mutedClass)}>
-            {headingNode}
-            <strong className={options?.onDark ? 'text-white' : 'text-slate-900'}>
-              {cert.name}
-            </strong>
-            {cert.issuer ? ` — ${cert.issuer}` : ''}
-            {cert.year ? ` (${cert.year})` : ''}
-          </div>
-        );
-      }
-
-      case 'achievements': {
-        const ach = achievements[block.itemIndex];
-        if (!ach) return null;
-        return (
-          <div key={block.key} data-measure-key={block.key} className={cn('mb-1.5', smallTextSize, mutedClass)}>
-            {headingNode}
-            <strong className={options?.onDark ? 'text-white' : 'text-slate-900'}>
-              {ach.title}
-            </strong>
-            {ach.detail ? ` — ${ach.detail}` : ''}
-          </div>
-        );
-      }
-
-      default:
-        return null;
-    }
+    return null;
   };
+
+  const toUnits = (blocks: ResumeLayoutBlock[], onDark = false): Unit[] => {
+    const units: Unit[] = [];
+    const body = isCompact ? 'text-[9px]' : 'text-[9.5px]';
+    const small = isCompact ? 'text-[8.5px]' : 'text-[9px]';
+    const muted = onDark ? 'text-white/85' : 'text-slate-600';
+    const strong = onDark ? 'text-white' : 'text-slate-900';
+    const text = onDark ? 'text-white/95' : 'text-slate-700';
+    const link = onDark ? '#FFFFFF' : linkColor;
+    let section: SectionId | undefined;
+
+    const add = (key: string, node: ReactNode, gap = 0, keepWithNext = false) =>
+      units.push({ key, node, gap, keepWithNext, secId: section });
+
+    const endSection = () => {
+      const last = units[units.length - 1];
+      if (last?.secId) last.gap = 12;
+    };
+
+    const startSection = (secId: SectionId) => {
+      if (section === secId) return;
+      endSection();
+      section = secId;
+      units.push({
+        key: `h-${secId}`,
+        node: renderSectionHeading(secId, { onDark, headingHex: accent }),
+        gap: 0,
+        secId,
+        isHeading: true,
+        keepWithNext: true,
+      });
+    };
+
+    const addBullet = (key: string, line: string) =>
+      add(
+        key,
+        <div className={cn('pl-2.5 flex items-start gap-1.5 leading-[1.38]', small, text)}>
+          <span aria-hidden="true">•</span>
+          <span className="min-w-0">{renderClickableUrls(line.replace(/^[•-]\s*/, ''), link)}</span>
+        </div>,
+        2,
+      );
+
+    const addEntry = (key: string, title: ReactNode, bullets: string[]) => {
+      add(`${key}-title`, title, 2, bullets.length > 0);
+      bullets.forEach((line, i) => addBullet(`${key}-${i}`, line));
+      units[units.length - 1].gap = 9;
+    };
+
+    const row = (left: ReactNode, right: ReactNode) => (
+      <div className={cn('flex justify-between font-semibold gap-2', body)}>
+        <span className={cn('min-w-0', strong)}>{left}</span>
+        <span className={cn('shrink-0 max-w-[45%] text-right font-normal', muted)}>{right}</span>
+      </div>
+    );
+
+    for (const block of blocks) {
+      if (block.kind === 'header' || block.kind === 'sidebar-header' || block.kind === 'main-header') {
+        add(block.key, renderHeaderBlock(block));
+        continue;
+      }
+
+      startSection(block.secId);
+
+      if (block.kind === 'custom-line') {
+        if (block.isBullet) addBullet(block.key, block.text);
+        else {
+          add(
+            block.key,
+            <p className={cn(body, 'font-semibold leading-[1.38]')}>
+              {renderClickableUrls(block.text, link)}
+            </p>,
+            3,
+            true,
+          );
+        }
+        continue;
+      }
+
+      if (block.kind === 'section-full') {
+        if (block.secId === 'summary') {
+          add(block.key, <p className={cn(body, 'leading-[1.42]', text)}>{summary}</p>);
+        } else if (block.secId === 'skills') {
+          const rows = [
+            ['Languages', skills.languages],
+            ['Frameworks', skills.frameworks],
+            ['Tools', skills.tools],
+          ];
+          rows.forEach(([label, value]) => {
+            if (!value) return;
+            add(
+              `${block.key}-${label}`,
+              <div className={cn(small, 'leading-[1.42]', muted)}>
+                <strong className={strong}>{label}:</strong> {value}
+              </div>,
+              2,
+            );
+          });
+        } else {
+          const item = custom.find((c) => `custom:${c.id}` === block.secId);
+          splitLines(item?.items).forEach((line, i) =>
+            add(
+              `${block.key}-${i}`,
+              <p className={cn(body, 'leading-[1.42]', muted)}>{renderClickableUrls(line, link)}</p>,
+            ),
+          );
+        }
+        continue;
+      }
+
+      switch (block.secId) {
+        case 'education': {
+          const edu = education[block.itemIndex];
+          if (!edu) break;
+          add(
+            block.key,
+            <>
+              {row(edu.school, edu.period)}
+              <div className={cn('flex justify-between gap-2 mt-0.5', small, muted)}>
+                <span className="min-w-0">{edu.degree}</span>
+                {edu.gpa ? <span className="shrink-0">GPA: {edu.gpa}</span> : null}
+              </div>
+            </>,
+            9,
+          );
+          break;
+        }
+        case 'experience': {
+          const exp = experience[block.itemIndex];
+          if (!exp) break;
+          const title = exp.company ? `${exp.role} — ${exp.company}` : exp.role;
+          addEntry(block.key, row(title, exp.period), splitLines(exp.bullets));
+          break;
+        }
+        case 'projects': {
+          const proj = projects[block.itemIndex];
+          if (!proj) break;
+          const url = proj.link ? sanitizeLatexHrefUrl(proj.link) : '';
+          const name = url ? (
+            <a
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline underline-offset-2 hover:opacity-80"
+              style={{ color: link }}
+            >
+              {proj.name}
+            </a>
+          ) : (
+            proj.name
+          );
+          addEntry(block.key, row(name, proj.stack), splitLines(proj.bullets));
+          break;
+        }
+        case 'certifications': {
+          const cert = certifications[block.itemIndex];
+          if (!cert) break;
+          add(
+            block.key,
+            <div className={cn(small, muted)}>
+              <strong className={strong}>{cert.name}</strong>
+              {cert.issuer ? ` — ${cert.issuer}` : ''}
+              {cert.year ? ` (${cert.year})` : ''}
+            </div>,
+            5,
+          );
+          break;
+        }
+        case 'achievements': {
+          const ach = achievements[block.itemIndex];
+          if (!ach) break;
+          add(
+            block.key,
+            <div className={cn(small, muted)}>
+              <strong className={strong}>{ach.title}</strong>
+              {ach.detail ? ` — ${ach.detail}` : ''}
+            </div>,
+            5,
+          );
+          break;
+        }
+      }
+    }
+    endSection();
+    return units;
+  };
+
+  const mainUnits = toUnits(isTwoCol ? rightBlocks : singleBodyBlocks);
+  const sideUnits = isTwoCol ? toUnits(leftBlocks, isDarkSidebar) : [];
+
+  // flow-root keeps child margins inside the box, so measured height equals rendered height.
+  const unitBox = (unit: Unit, key: string = unit.key) => (
+    <div key={key} className="flow-root min-w-0 break-words" style={{ paddingBottom: unit.gap }}>
+      {unit.node}
+    </div>
+  );
+
+  const renderSlots = (slots: Slot[] | undefined, units: Unit[], onDark = false) =>
+    slots?.map((slot) => {
+      if ('unit' in slot) return units[slot.unit] ? unitBox(units[slot.unit]) : null;
+      return (
+        <div key={`cont-${slot.cont}`} className="flow-root">
+          {renderSectionHeading(slot.cont, { onDark, headingHex: accent, continued: true })}
+        </div>
+      );
+    });
+
+  const headerRef = useRef<HTMLDivElement>(null);
+  const sideMeasureRef = useRef<HTMLDivElement>(null);
+  const [pages, setPages] = useState<{ main: Slot[][]; side: Slot[][] }>({ main: [], side: [] });
+
+  const pad = metrics.margin;
+  const mainWidth = isTwoCol ? metrics.rightColWidth - 48 : A4_WIDTH_PT - pad * 2;
+
+  // Runs after every render (text, template, fonts); state only changes when page breaks do.
+  useLayoutEffect(() => {
+    const measure = (root: HTMLDivElement | null) =>
+      Array.from(root?.children ?? [], (el) => (el as HTMLElement).offsetHeight);
+    if (!measureRef.current) return;
+
+    const max = A4_HEIGHT_PT - (isTwoCol ? 48 : pad * 2);
+    const headerH = headerRef.current?.offsetHeight ?? 0;
+    const firstMax = !isTwoCol && isFullBleedSingleHeader ? A4_HEIGHT_PT - headerH - 16 - pad : max;
+    const next = {
+      main: paginate(mainUnits, measure(measureRef.current), firstMax, max),
+      side: paginate(sideUnits, measure(sideMeasureRef.current), max, max),
+    };
+    setPages((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+  });
+
+  const pageCount = Math.max(1, pages.main.length, pages.side.length);
+
+  useEffect(() => {
+    onPageCountChange?.(pageCount);
+  }, [pageCount, onPageCountChange]);
 
   const renderPageFrame = (pageIndex: number) => {
     const outerStyle: CSSProperties = {
@@ -696,15 +792,12 @@ export const A4PreviewSheet = memo(function A4PreviewSheet({
     const pageSurfaceStyle: CSSProperties = {
       width: `${A4_WIDTH_PT}px`,
       height: `${A4_HEIGHT_PT}px`,
-      padding: usesZeroOuterPad ? 0 : `${metrics.margin}px`,
+      padding: usesZeroOuterPad ? 0 : `${pad}px`,
       transform: `scale(${effectiveScale})`,
       transformOrigin: 'top left',
       fontFamily: pageFontFamily,
     };
 
-    const leftPageBlocks = pagination.leftPages[pageIndex] ?? [];
-    const rightPageBlocks = pagination.rightPages[pageIndex] ?? [];
-    const singlePageBlocks = pagination.singlePages[pageIndex] ?? [];
 
     return (
       <div key={pageIndex} className="flex flex-col items-center gap-1.5 shrink-0">
@@ -715,101 +808,97 @@ export const A4PreviewSheet = memo(function A4PreviewSheet({
             style={pageSurfaceStyle}
           >
             {isTwoCol ? (
-              leftPageBlocks.length > 0 ? (
-                <div
-                  className="h-full grid items-stretch"
+              // The same grid on every page, so text keeps the width it was measured at.
+              <div
+                className="h-full grid items-stretch"
+                style={{ gridTemplateColumns: `${metrics.leftColWidth}px ${metrics.rightColWidth}px` }}
+              >
+                <aside
+                  className="min-w-0 px-5 py-6"
                   style={{
-                    gridTemplateColumns: `${metrics.leftColWidth}px ${metrics.rightColWidth}px`,
+                    backgroundColor: isDarkSidebar ? accent : secondary,
+                    color: isDarkSidebar ? '#FFFFFF' : '#0F172A',
+                    borderRight: !isDarkSidebar ? `1px solid ${accent}28` : undefined,
                   }}
                 >
-                  <aside
-                    className="px-5 py-6 flex flex-col overflow-hidden"
-                    style={{
-                      backgroundColor: isDarkSidebar ? accent : secondary,
-                      color: isDarkSidebar ? '#FFFFFF' : '#0F172A',
-                      borderRight: !isDarkSidebar ? `1px solid ${accent}28` : undefined,
-                    }}
-                  >
-                    {leftPageBlocks.map((block, idx) =>
-                      renderBlock(block, idx, {
-                        onDark: isDarkSidebar,
-                        headingHex: accent,
-                      }),
-                    )}
-                  </aside>
-                  <div className="min-w-0 px-6 py-6 flex flex-col">
-                    {rightPageBlocks.map((block, idx) => renderBlock(block, idx))}
-                  </div>
-                </div>
-              ) : (
-                <div className="w-full h-full px-8 py-6 flex flex-col">
-                  {rightPageBlocks.map((block, idx) => renderBlock(block, idx))}
-                </div>
-              )
+                  {renderSlots(pages.side[pageIndex], sideUnits, isDarkSidebar)}
+                </aside>
+                <div className="min-w-0 px-6 py-6">{renderSlots(pages.main[pageIndex], mainUnits)}</div>
+              </div>
             ) : isFullBleedSingleHeader && pageIndex === 0 ? (
-              <div className="w-full h-full flex flex-col">
+              <>
                 {renderFullBleedSingleHeader()}
-                <div
-                  className="flex-1 flex flex-col"
-                  style={{ padding: `16px ${metrics.margin}px ${metrics.margin}px` }}
-                >
-                  {singlePageBlocks.map((block, idx) => renderBlock(block, idx))}
+                <div style={{ padding: `16px ${pad}px ${pad}px` }}>
+                  {renderSlots(pages.main[0], mainUnits)}
                 </div>
-              </div>
+              </>
             ) : (
-              <div className="w-full h-full flex flex-col">
-                {singlePageBlocks.map((block, idx) => renderBlock(block, idx))}
-              </div>
+              <div>{renderSlots(pages.main[pageIndex], mainUnits)}</div>
             )}
           </article>
         </div>
 
-        <span className="print:hidden font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
-          Page {pageIndex + 1} of {pageCount}
-        </span>
+        {thumbnail ? null : (
+          <span className="print:hidden font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">
+            Page {pageIndex + 1} of {pageCount}
+          </span>
+        )}
       </div>
     );
   };
 
+  const useFaithfulTemplateHybrid = Boolean(
+    latexSource &&
+    (hasCustomStructuralLatex(latexSource, projectFiles) ||
+      (education.length === 0 &&
+        experience.length === 0 &&
+        projects.length === 0 &&
+        custom.length === 0 &&
+        summary.trim().length === 0 &&
+        /\\(?:section|subsection|begin\{)/.test(latexSource))),
+  );
+
+  if (useFaithfulTemplateHybrid && latexSource) {
+    return (
+      <LatexFaithfulSheet
+        latexSource={latexSource}
+        projectFiles={projectFiles}
+        photoUrl={effectivePhotoUrl}
+        templateTheme={{ template, meta }}
+        zoom={zoom}
+        onPageCountChange={onPageCountChange}
+        thumbnail={thumbnail}
+      />
+    );
+  }
+
   return (
     <div
       ref={containerRef}
-      id="a4-sheet"
+      id={thumbnail ? undefined : 'a4-sheet'}
       className="w-full flex flex-col items-center gap-5"
     >
-      {/* Offscreen fixed-width measurer for deterministic A4 page breaks */}
+      {/* Offscreen copies at the exact column widths, used only to measure heights */}
       <div
-        ref={measureRef}
         aria-hidden="true"
-        className="fixed top-0 pointer-events-none opacity-0 bg-white text-slate-900 box-border"
-        style={{ left: '-99999px', width: `${A4_WIDTH_PT}px`, fontFamily: pageFontFamily }}
+        className="fixed top-0 pointer-events-none invisible bg-white text-slate-900"
+        style={{ left: -99999, fontFamily: pageFontFamily }}
       >
+        <div ref={measureRef} style={{ width: mainWidth }}>
+          {mainUnits.map((u) => unitBox(u))}
+        </div>
         {isTwoCol ? (
-          <>
-            <div style={{ width: `${twoColLeftMeasureWidth}px` }}>
-              {leftBlocks.map((b, i) =>
-                renderBlock(b, i, { onDark: isDarkSidebar, headingHex: accent }),
-              )}
-            </div>
-            <div style={{ width: `${twoColRightMeasureWidth}px` }}>
-              {rightBlocks.map((b, i) => renderBlock(b, i))}
-            </div>
-          </>
-        ) : (
-          <>
-            {isFullBleedSingleHeader ? (
-              <div data-measure-full-header style={{ width: `${A4_WIDTH_PT}px` }}>
-                {renderFullBleedSingleHeader()}
-              </div>
-            ) : null}
-            <div style={{ width: `${metrics.innerWidth}px` }}>
-              {singleBodyBlocks.map((b, i) => renderBlock(b, i))}
-            </div>
-          </>
-        )}
+          <div ref={sideMeasureRef} style={{ width: metrics.leftColWidth - 40 }}>
+            {sideUnits.map((u) => unitBox(u))}
+          </div>
+        ) : isFullBleedSingleHeader ? (
+          <div ref={headerRef} style={{ width: A4_WIDTH_PT }}>
+            {renderFullBleedSingleHeader()}
+          </div>
+        ) : null}
       </div>
 
-      {Array.from({ length: pageCount }, (_, pageIdx) => renderPageFrame(pageIdx))}
+      {Array.from({ length: thumbnail ? 1 : pageCount }, (_, pageIdx) => renderPageFrame(pageIdx))}
     </div>
   );
 });

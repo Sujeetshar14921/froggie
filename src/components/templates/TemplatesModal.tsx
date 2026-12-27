@@ -6,8 +6,15 @@ import {
 import { useAppDispatch, useAppSelector } from '../../store';
 import { useListServerTemplatesQuery } from '../../store/api/resumeApi';
 import { showToast } from '../../store/slices/editorUiSlice';
-import { applyServerTemplate } from '../../store/slices/resumeHistorySlice';
+import { applyServerTemplate, startBlankCustomProject } from '../../store/slices/resumeHistorySlice';
 import type { ServerTemplateItem } from '../../types/resume';
+import {
+  canApplyTemplateToEntryFile,
+  DEFAULT_ENTRY_FILE,
+  getEntryFileBasename,
+  getRequiredEntryFileForKind,
+} from '../../utils/documentKind';
+import { Button } from '../common/Button';
 import { TemplatesGallery } from './TemplatesGallery';
 
 interface TemplatesModalProps {
@@ -20,6 +27,10 @@ export function TemplatesModal({ open, onClose }: TemplatesModalProps) {
   const present = useAppSelector((state) => state.resumeHistory.present);
   const { data: serverTemplates = [], isLoading } = useListServerTemplatesQuery();
   const activeDocKind = resolveResumeDocumentKind(present);
+  const entryFile = present.entryFile || DEFAULT_ENTRY_FILE;
+  const entryBase = getEntryFileBasename(entryFile);
+  const restrictedKind =
+    activeDocKind === 'resume' || activeDocKind === 'cover-letter' ? activeDocKind : null;
 
   useEffect(() => {
     if (!open) return;
@@ -34,11 +45,25 @@ export function TemplatesModal({ open, onClose }: TemplatesModalProps) {
 
   const handleSelect = (tpl: ServerTemplateItem) => {
     const tplKind = resolveTemplateDocumentKind(tpl);
-    if (tplKind !== activeDocKind) {
+    if (!canApplyTemplateToEntryFile(entryFile, tplKind)) {
+      const requiredEntry = getRequiredEntryFileForKind(tplKind);
       dispatch(
         showToast({
           message:
-            activeDocKind === 'resume'
+            tplKind === 'cover-letter'
+              ? `Main file "${entryBase}" hai — Cover Letter template apply karne ke liye main file ka naam "${requiredEntry}" hona mandatory hai.`
+              : `Main file "${entryBase}" hai — Resume template apply karne ke liye main file ka naam "${requiredEntry}" hona mandatory hai.`,
+          variant: 'warning',
+        }),
+      );
+      return;
+    }
+
+    if (restrictedKind && tplKind !== restrictedKind) {
+      dispatch(
+        showToast({
+          message:
+            restrictedKind === 'resume'
               ? 'Resume editor me sirf Resume template apply ho sakta hai, Cover Letter template nahi.'
               : 'Cover Letter editor me sirf Cover Letter template apply ho sakta hai, Resume template nahi.',
           variant: 'warning',
@@ -79,24 +104,49 @@ export function TemplatesModal({ open, onClose }: TemplatesModalProps) {
             </p>
           </div>
 
-          <button
-            type="button"
-            aria-label="Close templates popup"
-            onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
-          >
-            <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
-              close
-            </span>
-          </button>
+          <div className="flex items-center gap-gutter-sm shrink-0">
+            <Button
+              variant="outline"
+              size="sm"
+              icon="code"
+              onClick={() => {
+                const kind = activeDocKind === 'cover-letter' ? 'cover-letter' : 'resume';
+                dispatch(startBlankCustomProject({ documentKind: kind }));
+                dispatch(
+                  showToast({
+                    message:
+                      kind === 'cover-letter'
+                        ? 'Switched to blank custom LaTeX Cover Letter (no template)'
+                        : 'Switched to blank custom LaTeX Resume (no template)',
+                    variant: 'success',
+                  }),
+                );
+                onClose();
+              }}
+            >
+              Start Blank (No Template)
+            </Button>
+
+            <button
+              type="button"
+              aria-label="Close templates popup"
+              onClick={onClose}
+              className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+            >
+              <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+                close
+              </span>
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto overscroll-contain p-gutter-lg">
           <TemplatesGallery
             templates={serverTemplates}
             activeTemplate={present.template}
-            initialKind={activeDocKind}
-            restrictedToKind={activeDocKind}
+            initialKind={restrictedKind ?? 'resume'}
+            restrictedToKind={restrictedKind}
+            strictEntryFile={entryFile}
             isLoading={isLoading}
             onSelectTemplate={handleSelect}
             onBackToWorkspace={onClose}

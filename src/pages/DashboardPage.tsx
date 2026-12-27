@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/common/Button';
 import { ErrorBoundary } from '../components/common/ErrorBoundary';
+import { UserAvatar } from '../components/common/UserAvatar';
 import { DashboardGrowthPanel } from '../components/dashboard/DashboardGrowthPanel';
 import { DashboardResumeCard } from '../components/dashboard/DashboardResumeCard';
 import { DeleteProjectModal } from '../components/dashboard/DeleteProjectModal';
@@ -12,6 +13,7 @@ import {
 import { DEFAULT_RESUME_ID } from '../constants/initialResume';
 import { useAppDispatch, useAppSelector } from '../store';
 import {
+  useCreateCoverLetterDocMutation,
   useCreateResumeMutation,
   useDeleteResumeMutation,
   useDuplicateResumeMutation,
@@ -22,10 +24,17 @@ import {
 } from '../store/api/resumeApi';
 import { setIsEditingInputs, setSelectedResumeId } from '../store/slices/atsSlice';
 import { resetFileTabs, setFolderExpanded, showToast } from '../store/slices/editorUiSlice';
-import { loadImportedZipProject } from '../store/slices/resumeHistorySlice';
+import {
+  loadImportedZipProject,
+  shouldDefaultToLatexMode,
+} from '../store/slices/resumeHistorySlice';
 import type { ResumeDocument } from '../types/resume';
 import { generateLatexFromResume } from '../utils/latexGenerator';
-import { DEFAULT_ENTRY_FILE, resolveProjectSource } from '../utils/latexProject';
+import {
+  buildBlankCustomCoverLetterLatex,
+  DEFAULT_ENTRY_FILE,
+  resolveProjectSource,
+} from '../utils/latexProject';
 
 export function DashboardPage() {
   const dispatch = useAppDispatch();
@@ -38,6 +47,7 @@ export function DashboardPage() {
   const { data: savedResumes = [], isLoading } = useListResumesQuery();
   const { data: growthAnalytics, isLoading: isLoadingAnalytics } = useGetGrowthAnalyticsQuery();
   const [createResume, { isLoading: isCreating }] = useCreateResumeMutation();
+  const [createCoverLetterDoc] = useCreateCoverLetterDocMutation();
   const [importLatexZip, { isLoading: isImportingZip }] = useImportLatexZipMutation();
   const [duplicateResume] = useDuplicateResumeMutation();
   const [deleteResume] = useDeleteResumeMutation();
@@ -55,7 +65,7 @@ export function DashboardPage() {
   const [isDeletingDoc, setIsDeletingDoc] = useState(false);
 
   useEffect(() => {
-    document.title = 'Froggie — Resume Workspace';
+    document.title = 'Workspace — Froggie AI Smart Studio';
   }, []);
 
   useEffect(() => {
@@ -136,6 +146,42 @@ export function DashboardPage() {
     }
   };
 
+  const handleCreateCustomResume = async () => {
+    const firstName = (user?.name ?? 'Custom').split(' ')[0] || 'Custom';
+    try {
+      const created = await createResume({
+        title: `${firstName}_Custom_LaTeX_${allResumes.length + 1}`,
+        template: 'custom-latex',
+      }).unwrap();
+      dispatch(showToast({ message: `Created custom LaTeX project "${created.title}"`, variant: 'success' }));
+      navigate(
+        `/resume?id=${encodeURIComponent(created.id)}&file=${encodeURIComponent(created.entryFile || DEFAULT_ENTRY_FILE)}&preview=latex`,
+      );
+    } catch {
+      dispatch(showToast({ message: 'Unable to create custom LaTeX resume.', variant: 'error' }));
+    }
+  };
+
+  const handleCreateCustomCoverLetter = async () => {
+    const firstName = (user?.name ?? 'Cover').split(' ')[0] || 'Cover';
+    try {
+      const created = await createCoverLetterDoc({
+        title: `${firstName}_Cover_Letter_${allResumes.length + 1}`,
+        template: 'custom-cover-letter',
+        latexSource: buildBlankCustomCoverLetterLatex({
+          fullName: user?.name,
+          email: user?.email,
+        }),
+      }).unwrap();
+      dispatch(showToast({ message: `Created custom cover letter "${created.title}"`, variant: 'success' }));
+      navigate(
+        `/resume?id=${encodeURIComponent(created.id)}&file=${encodeURIComponent(created.entryFile || 'cover-letter.tex')}&preview=latex`,
+      );
+    } catch {
+      dispatch(showToast({ message: 'Unable to create custom cover letter.', variant: 'error' }));
+    }
+  };
+
   const handleImportZip = async (file: File) => {
     try {
       const imported = await importLatexZip(file).unwrap();
@@ -206,7 +252,10 @@ export function DashboardPage() {
         format: 'PDF',
         doc,
         latexSource: latex,
-        previewStyleMode: doc.template && doc.template !== 'classic' ? 'template' : 'latex',
+        previewStyleMode:
+          shouldDefaultToLatexMode(doc) || !doc.template || doc.template === 'classic'
+            ? 'latex'
+            : 'template',
       }).unwrap();
       dispatch(showToast({ message: `Downloaded ${res.filename}`, variant: 'success' }));
     } catch {
@@ -242,6 +291,8 @@ export function DashboardPage() {
           latexResumesCount={latexResumesCount}
           activeResumeId={activeDoc.id || DEFAULT_RESUME_ID}
           onCreateNew={() => void handleCreateNewBlank()}
+          onCreateCustomResume={() => void handleCreateCustomResume()}
+          onCreateCustomCoverLetter={() => void handleCreateCustomCoverLetter()}
           onImportZip={(file) => void handleImportZip(file)}
           isCreating={isCreating}
           isImportingZip={isImportingZip}
@@ -278,9 +329,12 @@ export function DashboardPage() {
                     {visibleResumes.length}
                   </span>
                 </div>
-                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  Welcome back, {user?.name ?? 'there'} — select any resume row below to open it in LaTeX Studio.
-                </p>
+                <div className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant flex items-center gap-2 mt-0.5">
+                  {user ? <UserAvatar user={user} size="xs" /> : null}
+                  <span>
+                    Welcome back, {user?.name ?? 'there'} — select any resume row below to open it in LaTeX Studio.
+                  </span>
+                </div>
               </div>
             </div>
 

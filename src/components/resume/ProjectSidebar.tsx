@@ -19,13 +19,17 @@ import {
   renameProjectFile,
   renameProjectFolder,
   updatePhotoUrl,
+  upsertProjectImages,
 } from '../../store/slices/resumeHistorySlice';
 import type { ProjectFile } from '../../types/resume';
 import { cn } from '../../utils/cn';
-import { compressImageToDataUrl } from '../../utils/imageUpload';
+import { encodeUploadedImageFile, sanitizeImageAssetFileName } from '../../utils/imageUpload';
 import {
   DEFAULT_ENTRY_FILE,
+  ensureTexExtension,
+  isAvatarImagePath,
   isFileIncludedInEntry,
+  isProjectImageFile,
   normalizeProjectPath,
 } from '../../utils/latexProject';
 
@@ -146,6 +150,8 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
   const tree = useMemo(() => buildFolderTree(files, folders, entryFile), [files, folders, entryFile]);
 
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const uploadTargetFolderRef = useRef<string>('assets');
+  const [isDraggingImages, setIsDraggingImages] = useState(false);
 
   const [inlineCreate, setInlineCreate] = useState<InlineCreateTarget | null>(null);
   const [inlineCreateDraft, setInlineCreateDraft] = useState('');
@@ -241,7 +247,7 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
         trimmed.includes('/') || slashIdx < 0
           ? trimmed
           : `${oldPath.slice(0, slashIdx)}/${trimmed}`;
-      const finalPath = /\.(tex|cls|sty|bib)$/i.test(nextPath) ? nextPath : `${nextPath}.tex`;
+      const finalPath = ensureTexExtension(nextPath);
       if (finalPath !== oldPath) {
         dispatch(renameProjectFile({ oldPath, newPath: finalPath }));
         dispatch(renameOpenFilePath({ oldPath, newPath: finalPath }));
@@ -263,22 +269,77 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
     }
   };
 
-  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    try {
-      const compressed = await compressImageToDataUrl(file);
-      dispatch(updatePhotoUrl(compressed));
-      dispatch(showToast({ message: 'Updated portrait photo asset' }));
-    } catch (err) {
+  const uploadImageFiles = async (selectedFiles: File[], targetFolder = 'assets') => {
+    const imageCandidates = selectedFiles.filter(
+      (f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif)$/i.test(f.name),
+    );
+    if (imageCandidates.length === 0) {
       dispatch(
         showToast({
-          message: err instanceof Error ? err.message : 'Unable to load image.',
+          message: 'Please choose PNG, JPG, WebP, or GIF image files.',
           variant: 'error',
         }),
       );
+      return;
     }
+
+    const cleanFolder = normalizeProjectPath(targetFolder) || 'assets';
+    const uploadedItems: Array<{ path: string; content: string }> = [];
+    const errors: string[] = [];
+
+    for (const file of imageCandidates) {
+      try {
+        const cleanName = sanitizeImageAssetFileName(file.name);
+        const destPath = `${cleanFolder}/${cleanName}`;
+        const content = await encodeUploadedImageFile(file, {
+          isAvatar: isAvatarImagePath(destPath),
+        });
+        uploadedItems.push({ path: destPath, content });
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : `Failed "${file.name}".`);
+      }
+    }
+
+    if (uploadedItems.length > 0) {
+      dispatch(upsertProjectImages(uploadedItems));
+      dispatch(setFolderExpanded({ folder: cleanFolder, expanded: true }));
+      const avatarItems = uploadedItems.filter((it) => isAvatarImagePath(it.path));
+      const manualItems = uploadedItems.filter((it) => !isAvatarImagePath(it.path));
+      const focusItem = manualItems[0] ?? uploadedItems[0];
+      dispatch(setActiveFilePath(focusItem.path));
+
+      const summaryParts: string[] = [];
+      if (avatarItems.length > 0) {
+        summaryParts.push(
+          `${avatarItems[avatarItems.length - 1].path.split('/').pop()} → template profile pic`,
+        );
+      }
+      if (manualItems.length > 0) {
+        const firstManualName = manualItems[0].path.split('/').pop() ?? manualItems[0].path;
+        summaryParts.push(
+          manualItems.length === 1
+            ? `${firstManualName} → use \\includegraphics{${firstManualName}}`
+            : `${manualItems.length} manual images in ${cleanFolder}/`,
+        );
+      }
+      dispatch(
+        showToast({
+          message: `Uploaded ${uploadedItems.length} image${uploadedItems.length === 1 ? '' : 's'}: ${summaryParts.join(' • ')}`,
+          variant: 'success',
+        }),
+      );
+    }
+
+    if (errors.length > 0 && uploadedItems.length === 0) {
+      dispatch(showToast({ message: errors[0], variant: 'error' }));
+    }
+  };
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (fileList.length === 0) return;
+    await uploadImageFiles(fileList, uploadTargetFolderRef.current || 'assets');
   };
 
   const renderInlineCreateRow = (parentFolder: string, depth: number) => {
@@ -326,7 +387,10 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
     const fileName = file.path.split('/').pop() ?? file.path;
     const isActive = normalizeProjectPath(activeFilePath) === normalizeProjectPath(file.path);
     const isEntry = file.path === entryFile;
-    const isIncluded = isFileIncludedInEntry(files, file.path, entryFile);
+    const isImage = isProjectImageFile(file);
+    const isAvatar = isImage && isAvatarImagePath(file.path);
+    const isSupportAsset = isImage || /\.(cls|sty|bib|bst|cfg|def|lco|ldf)$/i.test(file.path);
+    const isIncluded = isSupportAsset || isFileIncludedInEntry(files, file.path, entryFile);
     const isRenaming =
       renamingTarget?.kind === 'file' && renamingTarget.path === file.path;
 
@@ -363,7 +427,7 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
             )}
             aria-hidden="true"
           >
-            {isEntry ? 'article' : 'description'}
+            {isEntry ? 'article' : isImage ? 'image' : 'description'}
           </span>
 
           {isRenaming ? (
@@ -393,11 +457,37 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
             <span className="px-1 py-0.2 rounded bg-light-primary/15 text-light-primary dark:bg-dark-primary/20 dark:text-dark-primary font-label text-[10px] shrink-0">
               {entryFile === 'main.tex' ? 'main' : 'entry'}
             </span>
+          ) : isAvatar && !isRenaming ? (
+            <span
+              title="Automatically used as template profile pic"
+              className="px-1 py-0.2 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-label text-[10px] shrink-0"
+            >
+              profile
+            </span>
           ) : null}
         </div>
 
         {!isRenaming ? (
           <div className="flex items-center gap-0.5 shrink-0">
+            {isImage ? (
+              <button
+                type="button"
+                aria-label={`Copy includegraphics for ${fileName}`}
+                title={`Copy \\includegraphics[width=0.25\\textwidth]{${file.path}}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const snippet = `\\includegraphics[width=0.25\\textwidth]{${file.path}}`;
+                  void navigator.clipboard?.writeText(snippet);
+                  dispatch(showToast({ message: `Copied \\includegraphics for ${fileName}` }));
+                }}
+                className="opacity-0 group-hover:opacity-100 focus:opacity-100 w-5 h-5 rounded flex items-center justify-center text-light-primary dark:text-dark-primary hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
+              >
+                <span className="material-symbols-outlined text-[13px]" aria-hidden="true">
+                  content_copy
+                </span>
+              </button>
+            ) : null}
+
             {!isIncluded && !isEntry ? (
               <button
                 type="button"
@@ -634,29 +724,52 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
           </button>
           <button
             type="button"
-            title="Upload portrait asset"
-            aria-label="Upload portrait photo"
-            onClick={() => photoInputRef.current?.click()}
+            title="Upload images (multiple allowed: avatar.jpg/png = template profile pic; other names = manual \includegraphics)"
+            aria-label="Upload images"
+            onClick={() => {
+              uploadTargetFolderRef.current = 'assets';
+              photoInputRef.current?.click();
+            }}
             className="w-7 h-7 rounded flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high hover:text-light-primary dark:hover:text-dark-primary"
           >
             <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-              add_a_photo
+              add_photo_alternate
             </span>
           </button>
           <input
             ref={photoInputRef}
             type="file"
-            accept="image/png,image/jpeg,image/webp"
+            multiple
+            accept="image/png,image/jpeg,image/webp,image/gif"
             className="sr-only"
             onChange={(e) => void handlePhotoUpload(e)}
           />
         </div>
       </div>
 
-      {/* Scrollable Project Tree + Assets */}
+      {/* Scrollable Project Tree + Assets (supports drag & drop image uploads) */}
       <div
         data-testid="sidebar-scroll-region"
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-gutter-sm flex flex-col gap-gutter-md"
+        className={cn(
+          'flex-1 min-h-0 overflow-y-auto overscroll-contain p-gutter-sm flex flex-col gap-gutter-md transition-colors',
+          isDraggingImages &&
+            'bg-light-primary/5 dark:bg-dark-primary/10 ring-1 ring-inset ring-light-primary dark:ring-dark-primary',
+        )}
+        onDragOver={(e) => {
+          if (Array.from(e.dataTransfer.types).includes('Files')) {
+            e.preventDefault();
+            setIsDraggingImages(true);
+          }
+        }}
+        onDragLeave={() => setIsDraggingImages(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDraggingImages(false);
+          const dropped = Array.from(e.dataTransfer.files ?? []);
+          if (dropped.length > 0) {
+            void uploadImageFiles(dropped, 'assets');
+          }
+        }}
         onContextMenu={(e) => {
           e.preventDefault();
           setContextMenu({ x: e.clientX, y: e.clientY, kind: 'root', path: '' });
@@ -668,8 +781,8 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
           {tree.folders.map((folder) => renderFolderNode(folder, 0))}
         </ul>
 
-        {/* Uploaded Portrait Asset Row */}
-        {present.data.personal.photoUrl ? (
+        {/* Legacy / Imported Portrait Asset Fallback Row (only if no avatar.* file is already in project tree) */}
+        {present.data.personal.photoUrl && !files.some((f) => isAvatarImagePath(f.path)) ? (
           <div className="rounded border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container px-gutter-sm py-1.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <img
@@ -729,6 +842,21 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
                   create_new_folder
                 </span>
                 <span>New Folder</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  uploadTargetFolderRef.current = contextMenu.path || 'assets';
+                  setContextMenu(null);
+                  photoInputRef.current?.click();
+                }}
+                className="w-full text-left px-3 py-1.5 flex items-center gap-2 hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+              >
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  add_photo_alternate
+                </span>
+                <span>Upload Images</span>
               </button>
             </>
           ) : null}

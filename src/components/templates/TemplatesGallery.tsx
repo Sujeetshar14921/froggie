@@ -5,6 +5,12 @@ import {
 } from '../../constants/templates';
 import type { DocumentKind, ServerTemplateItem, TemplateId } from '../../types/resume';
 import { cn } from '../../utils/cn';
+import {
+  canApplyTemplateToEntryFile,
+  COVER_LETTER_ENTRY_FILE,
+  getEntryFileBasename,
+  RESUME_ENTRY_FILE,
+} from '../../utils/documentKind';
 import { TemplateLivePreview } from './TemplateLivePreview';
 
 export interface TemplatesGalleryProps {
@@ -12,6 +18,7 @@ export interface TemplatesGalleryProps {
   activeTemplate?: TemplateId | null;
   initialKind?: DocumentKind;
   restrictedToKind?: DocumentKind | null;
+  strictEntryFile?: string | null;
   isLoading?: boolean;
   isSubmitting?: boolean;
   onSelectTemplate: (template: ServerTemplateItem) => void;
@@ -41,6 +48,7 @@ export function TemplatesGallery({
   activeTemplate,
   initialKind = 'resume',
   restrictedToKind = null,
+  strictEntryFile = null,
   isLoading = false,
   isSubmitting = false,
   onSelectTemplate,
@@ -57,21 +65,31 @@ export function TemplatesGallery({
     }
   }, [restrictedToKind, initialKind]);
 
-  const resumeTemplates = useMemo(
-    () => templates.filter((tpl) => resolveTemplateDocumentKind(tpl) === 'resume'),
-    [templates],
-  );
-  const coverLetterTemplates = useMemo(
-    () => templates.filter((tpl) => resolveTemplateDocumentKind(tpl) === 'cover-letter'),
-    [templates],
-  );
+  const [resumeTemplates, coverLetterTemplates] = useMemo(() => {
+    const resume: ServerTemplateItem[] = [];
+    const cover: ServerTemplateItem[] = [];
+    for (const tpl of templates) {
+      (resolveTemplateDocumentKind(tpl) === 'cover-letter' ? cover : resume).push(tpl);
+    }
+    return [resume, cover];
+  }, [templates]);
+  const visibleTemplates = selectedKind === 'cover-letter' ? coverLetterTemplates : resumeTemplates;
 
-  const visibleTemplates = useMemo(
-    () => (selectedKind === 'cover-letter' ? coverLetterTemplates : resumeTemplates),
-    [selectedKind, coverLetterTemplates, resumeTemplates],
+  const strictEntryBase = strictEntryFile ? getEntryFileBasename(strictEntryFile) : null;
+  const requiredEntryForTab =
+    selectedKind === 'cover-letter' ? COVER_LETTER_ENTRY_FILE : RESUME_ENTRY_FILE;
+  const isBlockedByStrictEntry = Boolean(
+    strictEntryBase && strictEntryBase !== requiredEntryForTab,
   );
-
-  const isViewingMismatchedKind = Boolean(restrictedToKind && selectedKind !== restrictedToKind);
+  const matchingEntryKindForStrict =
+    strictEntryBase === COVER_LETTER_ENTRY_FILE
+      ? 'cover-letter'
+      : strictEntryBase === RESUME_ENTRY_FILE
+        ? 'resume'
+        : null;
+  const isViewingMismatchedKind = Boolean(
+    isBlockedByStrictEntry || (restrictedToKind && selectedKind !== restrictedToKind),
+  );
 
   if (isLoading) {
     return (
@@ -167,7 +185,7 @@ export function TemplatesGallery({
           </div>
         </div>
 
-        {/* Strict Kind Restriction Notice when updating an existing Resume / Cover Letter project */}
+        {/* Strict Entry File / Kind Restriction Notice */}
         {isViewingMismatchedKind ? (
           <div
             role="status"
@@ -178,18 +196,25 @@ export function TemplatesGallery({
                 lock
               </span>
               <span>
-                {restrictedToKind === 'resume'
-                  ? 'You are editing a Resume — Cover Letter templates cannot overwrite a Resume. Switch to Resume Templates to apply.'
-                  : 'You are editing a Cover Letter — Resume templates cannot overwrite a Cover Letter. Switch to Cover Letter Templates to apply.'}
+                {isBlockedByStrictEntry
+                  ? `Main file abhi "${strictEntryBase}" hai. ${
+                      selectedKind === 'cover-letter' ? 'Cover Letter' : 'Resume'
+                    } template apply karne ke liye pehle sidebar me main file ka naam "${requiredEntryForTab}" rakhein.`
+                  : restrictedToKind === 'resume'
+                    ? 'You are editing a Resume — Cover Letter templates cannot overwrite a Resume. Switch to Resume Templates to apply.'
+                    : 'You are editing a Cover Letter — Resume templates cannot overwrite a Cover Letter. Switch to Cover Letter Templates to apply.'}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => setSelectedKind(restrictedToKind!)}
-              className="px-3 py-1 rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container font-label text-label-sm font-medium border border-warning/40 hover:opacity-90 shrink-0"
-            >
-              Switch to {restrictedToKind === 'resume' ? 'Resume' : 'Cover Letter'} Templates
-            </button>
+            {(matchingEntryKindForStrict || restrictedToKind) &&
+            (matchingEntryKindForStrict ?? restrictedToKind) !== selectedKind ? (
+              <button
+                type="button"
+                onClick={() => setSelectedKind((matchingEntryKindForStrict ?? restrictedToKind)!)}
+                className="px-3 py-1 rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container font-label text-label-sm font-medium border border-warning/40 hover:opacity-90 shrink-0"
+              >
+                Switch to {(matchingEntryKindForStrict ?? restrictedToKind) === 'resume' ? 'Resume' : 'Cover Letter'} Templates
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -200,7 +225,11 @@ export function TemplatesGallery({
           const showThumb = Boolean(tpl.thumbnailUrl && !failedThumbIds[tpl.id]);
           const fileCount = tpl.files?.length ? tpl.files.length : 1;
           const layout = classifyTemplateLayout(tpl);
-          const isRestrictedLock = Boolean(restrictedToKind && layout.kind !== restrictedToKind);
+          const requiredEntryForCard =
+            layout.kind === 'cover-letter' ? COVER_LETTER_ENTRY_FILE : RESUME_ENTRY_FILE;
+          const isRestrictedLock = strictEntryBase
+            ? !canApplyTemplateToEntryFile(strictEntryBase, layout.kind)
+            : Boolean(restrictedToKind && layout.kind !== restrictedToKind);
 
           return (
             <div key={tpl.id} className="group flex flex-col">
@@ -252,7 +281,11 @@ export function TemplatesGallery({
                     <span className="material-symbols-outlined text-[13px]" aria-hidden="true">
                       lock
                     </span>
-                    {layout.kind === 'cover-letter' ? 'Cover Letter Only' : 'Resume Only'}
+                    {strictEntryBase
+                      ? `Need ${requiredEntryForCard}`
+                      : layout.kind === 'cover-letter'
+                        ? 'Cover Letter Only'
+                        : 'Resume Only'}
                   </span>
                 ) : null}
 
@@ -262,7 +295,9 @@ export function TemplatesGallery({
                       {isRestrictedLock ? 'lock' : 'auto_awesome'}
                     </span>
                     {isRestrictedLock
-                      ? `${restrictedToKind === 'resume' ? 'Resume' : 'Cover Letter'} Tab Only`
+                      ? strictEntryBase
+                        ? `Rename to ${requiredEntryForCard}`
+                        : `${restrictedToKind === 'resume' ? 'Resume' : 'Cover Letter'} Tab Only`
                       : isSubmitting
                         ? 'Applying...'
                         : 'Use Template'}

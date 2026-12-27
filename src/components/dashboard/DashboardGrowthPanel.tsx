@@ -1,10 +1,125 @@
+import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import type { GrowthAnalyticsSnapshot } from '../../types/interviewer';
+import type { DailyPracticeDay, GrowthAnalyticsSnapshot } from '../../types/interviewer';
 import { cn } from '../../utils/cn';
 
 interface DashboardGrowthPanelProps {
   analytics?: GrowthAnalyticsSnapshot;
   isLoading?: boolean;
+}
+
+interface HeatmapCell {
+  dateIso: string;
+  displayDate: string;
+  actionsCount: number;
+  interviewsCount: number;
+  resumeUpdatesCount: number;
+  isFuture: boolean;
+  isToday: boolean;
+  monthIndex: number;
+  dayOfMonth: number;
+}
+
+function getHeatmapTileClass(actionsCount: number): string {
+  if (actionsCount <= 0) {
+    return 'bg-light-surface-container-high/80 dark:bg-white/[0.07]';
+  }
+  if (actionsCount === 1) {
+    return 'bg-emerald-500/35 dark:bg-emerald-500/30';
+  }
+  if (actionsCount <= 4) {
+    return 'bg-emerald-500/60 dark:bg-emerald-500/55';
+  }
+  if (actionsCount <= 14) {
+    return 'bg-emerald-500/85 dark:bg-emerald-500/80';
+  }
+  return 'bg-emerald-600 dark:bg-emerald-400';
+}
+
+function buildLeetCodeStreakGrid(analytics: GrowthAnalyticsSnapshot): {
+  weeks: HeatmapCell[][];
+  monthLabels: Array<string | null>;
+  totalActiveDays: number;
+  totalActionsCount: number;
+} {
+  const dayMap = new Map<string, DailyPracticeDay>();
+  for (const d of analytics.last7Days) {
+    dayMap.set(d.dateIso, d);
+  }
+  for (const d of analytics.activityHistory ?? []) {
+    dayMap.set(d.dateIso, d);
+  }
+
+  const anchorIso =
+    analytics.last7Days[analytics.last7Days.length - 1]?.dateIso ??
+    new Date().toISOString().slice(0, 10);
+  const anchorDate = new Date(`${anchorIso}T00:00:00Z`);
+
+  // End grid on the Saturday of the current week (7 rows: Sun..Sat, just like LeetCode)
+  const anchorDow = anchorDate.getUTCDay();
+  const gridEnd = new Date(anchorDate);
+  gridEnd.setUTCDate(anchorDate.getUTCDate() + (6 - anchorDow));
+
+  const WEEK_COUNT = 22;
+  const gridStart = new Date(gridEnd);
+  gridStart.setUTCDate(gridEnd.getUTCDate() - (WEEK_COUNT * 7 - 1));
+
+  const weeks: HeatmapCell[][] = [];
+  const monthLabels: Array<string | null> = [];
+  let prevLabeledMonth = -1;
+
+  for (let w = 0; w < WEEK_COUNT; w += 1) {
+    const col: HeatmapCell[] = [];
+    let labelForWeek: string | null = null;
+
+    for (let d = 0; d < 7; d += 1) {
+      const dt = new Date(gridStart);
+      dt.setUTCDate(gridStart.getUTCDate() + w * 7 + d);
+      const iso = dt.toISOString().slice(0, 10);
+      const entry = dayMap.get(iso);
+      const monthIdx = dt.getUTCMonth();
+      const dom = dt.getUTCDate();
+
+      if (dom <= 7 && monthIdx !== prevLabeledMonth && !labelForWeek) {
+        labelForWeek = dt.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+        prevLabeledMonth = monthIdx;
+      }
+
+      col.push({
+        dateIso: iso,
+        displayDate: dt.toLocaleDateString('en-US', {
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+          timeZone: 'UTC',
+        }),
+        actionsCount: Number(entry?.actionsCount ?? 0),
+        interviewsCount: Number(entry?.interviewsCount ?? 0),
+        resumeUpdatesCount: Number(entry?.resumeUpdatesCount ?? 0),
+        isFuture: iso > anchorIso,
+        isToday: iso === anchorIso,
+        monthIndex: monthIdx,
+        dayOfMonth: dom,
+      });
+    }
+
+    weeks.push(col);
+    monthLabels.push(labelForWeek);
+  }
+
+  let computedActive = 0;
+  let computedActions = 0;
+  dayMap.forEach((d) => {
+    if (d.actionsCount > 0) computedActive += 1;
+    computedActions += Number(d.actionsCount ?? 0);
+  });
+
+  return {
+    weeks,
+    monthLabels,
+    totalActiveDays: analytics.totalActiveDays ?? computedActive,
+    totalActionsCount: analytics.totalActionsCount ?? computedActions,
+  };
 }
 
 export function DashboardGrowthPanel({ analytics, isLoading = false }: DashboardGrowthPanelProps) {
@@ -34,6 +149,7 @@ export function DashboardGrowthPanel({ analytics, isLoading = false }: Dashboard
 
   // Show up to 6 recent sessions chronologically (oldest -> newest) for intuitive trend bars
   const chronologicalSessions = [...analytics.recentSessions].slice(0, 6).reverse();
+  const streakGrid = useMemo(() => buildLeetCodeStreakGrid(analytics), [analytics]);
 
   return (
     <section
@@ -187,19 +303,32 @@ export function DashboardGrowthPanel({ analytics, isLoading = false }: Dashboard
         </div>
       </article>
 
-      {/* Card 3: Daily Practice Streak & 7-Day Activity Tracker */}
-      <article className="md:col-span-2 xl:col-span-1 rounded-2xl border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-4 sm:p-5 flex flex-col justify-between gap-3.5">
+      {/* Card 3: LeetCode-Style Streak & Contribution Calendar */}
+      <article className="md:col-span-2 xl:col-span-1 rounded-2xl border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-4 sm:p-5 flex flex-col justify-between gap-3">
         <div className="flex items-start justify-between gap-2">
           <div>
             <p className="font-label text-label-sm uppercase tracking-wide text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              Daily Practice Habit
+              Practice Streaks
             </p>
-            <div className="flex items-baseline gap-2 mt-1 flex-wrap">
-              <span className="font-headline text-headline-md font-semibold text-light-on-surface dark:text-dark-on-surface">
-                {analytics.currentStreakDays} Day{analytics.currentStreakDays === 1 ? '' : 's'}
+            <div className="flex items-center gap-2 mt-1 flex-wrap">
+              <span className="inline-flex items-center gap-1 font-headline text-headline-md font-semibold text-light-on-surface dark:text-dark-on-surface">
+                <span
+                  className={cn(
+                    'material-symbols-outlined text-[22px]',
+                    analytics.currentStreakDays > 0
+                      ? 'text-amber-500'
+                      : 'text-light-on-surface-variant/60',
+                  )}
+                  aria-hidden="true"
+                >
+                  local_fire_department
+                </span>
+                <span>
+                  {analytics.currentStreakDays} Day{analytics.currentStreakDays === 1 ? '' : 's'}
+                </span>
               </span>
               <span className="text-[11px] font-label text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Best: {analytics.longestStreakDays}d
+                Max: {analytics.longestStreakDays}d • Active: {streakGrid.totalActiveDays}d
               </span>
             </div>
           </div>
@@ -215,20 +344,18 @@ export function DashboardGrowthPanel({ analytics, isLoading = false }: Dashboard
             <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
               {analytics.practicedToday ? 'verified' : 'schedule'}
             </span>
-            <span>{analytics.practicedToday ? 'Practiced Today' : 'Today Pending'}</span>
+            <span>{analytics.practicedToday ? 'Practiced Today' : 'Pending Today'}</span>
           </span>
         </div>
 
-        {/* Today's Goal Bar */}
+        {/* Today's Compact Goal Progress */}
         <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between text-[11px] font-label text-light-on-surface-variant dark:text-dark-on-surface-variant">
             <span>
-              Today&apos;s goal: {analytics.todayActionsCount} / {analytics.dailyGoalActions} actions
+              Today: {analytics.todayActionsCount} / {analytics.dailyGoalActions} actions
             </span>
             <span>
-              {actionsRemaining === 0
-                ? 'Daily goal met'
-                : `${actionsRemaining} more today`}
+              {actionsRemaining === 0 ? 'Daily goal met' : `${actionsRemaining} more today`}
             </span>
           </div>
           <div
@@ -237,57 +364,83 @@ export function DashboardGrowthPanel({ analytics, isLoading = false }: Dashboard
             aria-valuemin={0}
             aria-valuemax={100}
             aria-label="Daily practice goal completion"
-            className="h-2 w-full rounded-full bg-light-surface-container dark:bg-dark-surface-container overflow-hidden"
+            className="h-1.5 w-full rounded-full bg-light-surface-container dark:bg-dark-surface-container overflow-hidden"
           >
             <div
               className={cn(
                 'h-full rounded-full transition-all duration-500',
-                analytics.practicedToday
-                  ? 'bg-emerald-500'
-                  : 'bg-warning',
+                analytics.practicedToday ? 'bg-emerald-500' : 'bg-warning',
               )}
               style={{ width: `${goalPct}%` }}
             />
           </div>
         </div>
 
-        {/* Last 7 Days Habit Strip */}
-        <div className="grid grid-cols-7 gap-1.5 pt-1">
-          {analytics.last7Days.map((day, idx) => {
-            const isToday = idx === analytics.last7Days.length - 1;
-            return (
-              <div
-                key={day.dateIso}
-                title={`${day.dateIso}: ${day.actionsCount} action(s) • ${day.interviewsCount} interview(s) • ${day.resumeUpdatesCount} resume fix(es)`}
-                className={cn(
-                  'rounded-lg py-1.5 px-1 flex flex-col items-center gap-1 border text-center',
-                  isToday
-                    ? 'border-light-primary/60 dark:border-dark-primary/60 bg-light-surface-container/60 dark:bg-dark-surface-container/60'
-                    : 'border-light-outline-variant/50 dark:border-dark-outline-variant/50',
-                )}
-              >
-                <span className="text-[10px] font-label text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  {day.dayShort}
-                </span>
-                <span
-                  className={cn(
-                    'w-5 h-5 rounded-full flex items-center justify-center text-[12px]',
-                    day.practiced
-                      ? 'bg-emerald-500 text-white'
-                      : 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant/50',
-                  )}
-                >
-                  {day.practiced ? (
-                    <span className="material-symbols-outlined text-[13px]" aria-hidden="true">
-                      check
-                    </span>
-                  ) : (
-                    '·'
-                  )}
-                </span>
+        {/* LeetCode-style Contribution Heatmap */}
+        <div className="flex flex-col gap-1.5 pt-0.5">
+          <div className="w-full overflow-x-auto no-scrollbar">
+            <div className="min-w-[270px] flex flex-col gap-1">
+              {/* Month Axis Labels */}
+              <div className="grid grid-flow-col auto-cols-fr gap-[3px]">
+                {streakGrid.monthLabels.map((lbl, wIdx) => (
+                  <span
+                    key={wIdx}
+                    className="h-3.5 text-[10px] leading-none font-label text-light-on-surface-variant dark:text-dark-on-surface-variant truncate"
+                  >
+                    {lbl ?? ''}
+                  </span>
+                ))}
               </div>
-            );
-          })}
+
+              {/* 7-Row x 22-Week Activity Squares */}
+              <div className="grid grid-flow-col auto-cols-fr gap-[3px]">
+                {streakGrid.weeks.map((week, wIdx) => (
+                  <div key={wIdx} className="grid grid-rows-7 gap-[3px]">
+                    {week.map((cell) => (
+                      <div
+                        key={cell.dateIso}
+                        title={
+                          cell.isFuture
+                            ? ''
+                            : cell.actionsCount > 0
+                              ? `${cell.actionsCount} action${cell.actionsCount === 1 ? '' : 's'} on ${cell.displayDate} (${cell.interviewsCount} interview, ${cell.resumeUpdatesCount} resume edit)`
+                              : `No activity on ${cell.displayDate}`
+                        }
+                        aria-label={
+                          cell.isFuture
+                            ? undefined
+                            : `${cell.displayDate}: ${cell.actionsCount} actions`
+                        }
+                        className={cn(
+                          'w-full aspect-square rounded-[2.5px] transition-colors',
+                          cell.isFuture
+                            ? 'opacity-0 pointer-events-none'
+                            : getHeatmapTileClass(cell.actionsCount),
+                          cell.isToday &&
+                            !cell.isFuture &&
+                            'ring-1 ring-emerald-400 dark:ring-emerald-300',
+                        )}
+                      />
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Bottom Stats + Less..More Legend */}
+          <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] font-label text-light-on-surface-variant dark:text-dark-on-surface-variant">
+            <span>{streakGrid.totalActionsCount} total actions</span>
+            <div className="inline-flex items-center gap-1 shrink-0" aria-label="Activity intensity legend">
+              <span>Less</span>
+              <span className="w-2.5 h-2.5 rounded-[2px] bg-light-surface-container-high/80 dark:bg-white/[0.07]" />
+              <span className="w-2.5 h-2.5 rounded-[2px] bg-emerald-500/35 dark:bg-emerald-500/30" />
+              <span className="w-2.5 h-2.5 rounded-[2px] bg-emerald-500/60 dark:bg-emerald-500/55" />
+              <span className="w-2.5 h-2.5 rounded-[2px] bg-emerald-500/85 dark:bg-emerald-500/80" />
+              <span className="w-2.5 h-2.5 rounded-[2px] bg-emerald-600 dark:bg-emerald-400" />
+              <span>More</span>
+            </div>
+          </div>
         </div>
       </article>
     </section>

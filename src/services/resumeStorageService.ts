@@ -412,7 +412,7 @@ export async function importLatexZipInCache(file: File): Promise<ResumeDocument>
       id: DEFAULT_RESUME_ID,
       title: parsedZip.title,
       entryFile: parsedZip.entryFile,
-      template: parsedZip.documentKind === 'cover-letter' ? 'cover-modern' : 'classic',
+      template: parsedZip.documentKind === 'cover-letter' ? 'custom-cover-letter' : 'custom-latex',
     });
     if (parsedZip.photoDataUrl) {
       starter.data.personal.photoUrl = parsedZip.photoDataUrl;

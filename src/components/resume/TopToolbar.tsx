@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useClickOutside } from '../../hooks/useClickOutside';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { useListServerTemplatesQuery } from '../../store/api/resumeApi';
@@ -15,15 +16,12 @@ import { calculateAtsAnalysis } from '../../utils/atsCalculator';
 import { DEFAULT_ENTRY_FILE } from '../../utils/latexProject';
 import { Badge } from '../common/Badge';
 import { Button } from '../common/Button';
+import { UserAvatar } from '../common/UserAvatar';
 import { DownloadMenu } from './DownloadMenu';
 import { FroggieLogo } from './FroggieLogo';
 
 const LazyAtsScorePopover = lazy(() =>
   import('./AtsScorePopover').then((m) => ({ default: m.AtsScorePopover })),
-);
-
-const LazyTemplatesModal = lazy(() =>
-  import('../templates/TemplatesModal').then((m) => ({ default: m.TemplatesModal })),
 );
 
 interface TopToolbarProps {
@@ -41,6 +39,7 @@ export function TopToolbar({
 }: TopToolbarProps) {
   const dispatch = useAppDispatch();
   const { autosaveState, lastSavedAt, theme } = useAppSelector((state) => state.editorUi);
+  const user = useAppSelector((state) => state.auth.user);
   const { present, past, future, latexSource, latexDiagnostic } = useAppSelector(
     (state) => state.resumeHistory,
   );
@@ -48,7 +47,6 @@ export function TopToolbar({
 
   const [atsOpen, setAtsOpen] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
-  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [relativeSavedText, setRelativeSavedText] = useState('Saved 2s ago');
 
   const atsRef = useRef<HTMLDivElement>(null);
@@ -169,6 +167,16 @@ export function TopToolbar({
                 aria-label="Toggle light and dark mode"
                 onClick={() => dispatch(toggleTheme())}
               />
+              {user ? (
+                <Link
+                  to="/settings"
+                  title={`${user.name} (${user.email})`}
+                  aria-label={`${user.name} account`}
+                  className="ml-0.5 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary"
+                >
+                  <UserAvatar user={user} size="sm" />
+                </Link>
+              ) : null}
             </div>
           </div>
 
@@ -207,16 +215,6 @@ export function TopToolbar({
               onClick={() => dispatch(redo())}
             />
           </div>
-
-          <Button
-            variant="outline"
-            size="sm"
-            icon="palette"
-            onClick={() => setTemplatesOpen(true)}
-            title="Browse templates"
-          >
-            {serverTemplates.length > 0 ? `Templates (${serverTemplates.length})` : 'Templates'}
-          </Button>
 
           {onImportZip ? (
             <>
@@ -325,14 +323,19 @@ export function TopToolbar({
               </div>
             ) : null}
           </div>
+
+          {user ? (
+            <Link
+              to="/settings"
+              title={`${user.name} (${user.email})`}
+              aria-label={`${user.name} account settings`}
+              className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary"
+            >
+              <UserAvatar user={user} size="sm" />
+            </Link>
+          ) : null}
         </div>
       </div>
-
-      {templatesOpen ? (
-        <Suspense fallback={null}>
-          <LazyTemplatesModal open={templatesOpen} onClose={() => setTemplatesOpen(false)} />
-        </Suspense>
-      ) : null}
     </>
   );
 }

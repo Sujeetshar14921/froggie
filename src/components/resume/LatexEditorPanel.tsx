@@ -15,7 +15,9 @@ import { scanLatexFileIssues } from '../../utils/latexDiagnostics';
 import { tokenizeLatexLine } from '../../utils/latexGenerator';
 import {
   DEFAULT_ENTRY_FILE,
+  isAvatarImagePath,
   isFileIncludedInEntry,
+  isProjectImageFile,
   isStandaloneProjectFile,
   normalizeProjectPath,
 } from '../../utils/latexProject';
@@ -33,6 +35,7 @@ export function LatexEditorPanel() {
   const highlightRef = useRef<HTMLPreElement>(null);
   const lineNumRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const lastTexFilePathRef = useRef<string>(DEFAULT_ENTRY_FILE);
 
   const files = useMemo(() => present.files ?? [], [present.files]);
   const entryFile = present.entryFile || DEFAULT_ENTRY_FILE;
@@ -79,20 +82,36 @@ export function LatexEditorPanel() {
   const currentContent = activeFile?.content ?? '';
   const currentPath = activeFile?.path ?? entryFile;
   const isEntryFile = currentPath === entryFile;
+  const isImageAsset = activeFile ? isProjectImageFile(activeFile) : false;
+  const isAvatarAsset = isImageAsset && isAvatarImagePath(currentPath);
+
+  useEffect(() => {
+    if (!isImageAsset && currentPath && /\.tex$/i.test(currentPath)) {
+      lastTexFilePathRef.current = currentPath;
+    }
+  }, [isImageAsset, currentPath]);
+
+  const targetTexPath = useMemo(() => {
+    const remembered = lastTexFilePathRef.current;
+    if (remembered && files.some((f) => normalizeProjectPath(f.path) === normalizeProjectPath(remembered))) {
+      return remembered;
+    }
+    return entryFile;
+  }, [files, entryFile]);
   const isStandalone = activeFile ? isStandaloneProjectFile(activeFile) : false;
   const isIncluded = isFileIncludedInEntry(files, currentPath, entryFile);
 
   const canSplitEntryToFiles = useMemo(() => {
-    if (!isEntryFile) return false;
+    if (!isEntryFile || isImageAsset) return false;
     const secHits = (currentContent.match(/\\(?:section\*?|cvsection|rSection|begin\{rSection\})\{/g) ?? []).length;
     return secHits >= 2;
-  }, [isEntryFile, currentContent]);
+  }, [isEntryFile, isImageAsset, currentContent]);
 
-  const lines = useMemo(() => currentContent.split('\n'), [currentContent]);
+  const lines = useMemo(() => (isImageAsset ? [] : currentContent.split('\n')), [isImageAsset, currentContent]);
   const tokenizedLines = useMemo(() => lines.map((line) => tokenizeLatexLine(line)), [lines]);
   const liveIssues = useMemo(
-    () => scanLatexFileIssues(currentContent, currentPath, isEntryFile),
-    [currentContent, currentPath, isEntryFile],
+    () => (isImageAsset ? [] : scanLatexFileIssues(currentContent, currentPath, isEntryFile)),
+    [isImageAsset, currentContent, currentPath, isEntryFile],
   );
   const errorLineSet = useMemo(() => {
     const set = new Set<number>();
@@ -185,7 +204,7 @@ export function LatexEditorPanel() {
                     )}
                     aria-hidden="true"
                   >
-                    {isTabEntry ? 'article' : 'description'}
+                    {isTabEntry ? 'article' : isProjectImageFile(tab) ? 'image' : 'description'}
                   </span>
                   <span className="truncate max-w-[160px]">{displayLabel}</span>
                   {isUncompiled ? (
@@ -241,7 +260,7 @@ export function LatexEditorPanel() {
         ) : null}
       </div>
 
-      {!isIncluded && !isEntryFile && !isStandalone ? (
+      {!isImageAsset && !isIncluded && !isEntryFile && !isStandalone ? (
         <AlertBanner
           variant="warning"
           icon="link_off"
@@ -261,7 +280,85 @@ export function LatexEditorPanel() {
         />
       ) : null}
 
-      {/* Editable Syntax-Highlighted Code Editor */}
+      {/* Editable Syntax-Highlighted Code Editor or Image Asset Preview */}
+      {isImageAsset ? (
+        <div className="flex-1 min-h-[240px] lg:min-h-0 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest flex flex-col items-center justify-center gap-gutter-md p-gutter-lg overflow-auto text-center">
+          {currentContent.startsWith('data:image/') ? (
+            <img
+              src={currentContent}
+              alt={currentPath}
+              className="max-w-full max-h-[320px] rounded border border-light-outline-variant/60 dark:border-dark-outline-variant/60 object-contain shadow-sm"
+            />
+          ) : null}
+          <div className="flex flex-col items-center gap-2 max-w-md">
+            <div className="flex items-center gap-2 flex-wrap justify-center">
+              <span className="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">
+                {currentPath}
+              </span>
+              {isAvatarAsset ? (
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-label text-[11px]">
+                  Template Profile Pic
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 rounded-full bg-light-secondary-container text-light-on-secondary-container dark:bg-dark-secondary-container dark:text-dark-on-secondary-container font-label text-[11px]">
+                  Manual Reference Asset
+                </span>
+              )}
+            </div>
+            <p className="font-body text-body-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              {isAvatarAsset
+                ? 'Templates that include a profile photo automatically display avatar.jpg / avatar.png. You can also place it manually anywhere with \\includegraphics:'
+                : 'Use this image manually anywhere in your resume or cover letter via \\includegraphics:'}
+            </p>
+            <code className="px-2 py-1 rounded bg-light-surface-container dark:bg-dark-surface-container font-mono text-[12px] break-all">
+              {`\\includegraphics[width=0.25\\textwidth]{${currentPath}}`}
+            </code>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <Button
+                variant="outline"
+                size="sm"
+                icon="content_copy"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(
+                    `\\includegraphics[width=0.25\\textwidth]{${currentPath}}`,
+                  );
+                  dispatch(showToast({ message: `Copied \\includegraphics snippet for ${currentPath}` }));
+                }}
+              >
+                Copy \includegraphics
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                icon="add_photo_alternate"
+                onClick={() => {
+                  const targetFile =
+                    files.find(
+                      (f) => normalizeProjectPath(f.path) === normalizeProjectPath(targetTexPath),
+                    ) ?? files.find((f) => f.path === entryFile);
+                  if (!targetFile) return;
+                  const snippet = `\\includegraphics[width=0.25\\textwidth]{${currentPath}}`;
+                  const raw = targetFile.content;
+                  const endDocIdx = raw.lastIndexOf('\\end{document}');
+                  const nextContent =
+                    endDocIdx >= 0
+                      ? `${raw.slice(0, endDocIdx).trimEnd()}\n\n${snippet}\n\n${raw.slice(endDocIdx)}`
+                      : `${raw.trimEnd()}\n\n${snippet}\n`;
+                  dispatch(updateFileContent({ path: targetFile.path, content: nextContent }));
+                  dispatch(setActiveFilePath(targetFile.path));
+                  dispatch(
+                    showToast({
+                      message: `Inserted ${currentPath.split('/').pop()} into ${targetFile.path} — press Compile to preview`,
+                    }),
+                  );
+                }}
+              >
+                Insert in {targetTexPath.split('/').pop() ?? targetTexPath}
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : (
       <div className="flex-1 min-h-[240px] lg:min-h-0 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest flex overflow-hidden font-mono text-mono-sm">
         <div
           ref={lineNumRef}
@@ -330,6 +427,7 @@ export function LatexEditorPanel() {
           />
         </div>
       </div>
+      )}
     </div>
   );
 }

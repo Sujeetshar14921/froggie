@@ -145,6 +145,21 @@ function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
+function decodeDataUrlToBytes(content: string): Uint8Array | null {
+  const match = content.match(/^data:[^;]+;base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) return null;
+  try {
+    const bin = atob(match[1]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
 function createStoredZip(
   files: Array<{ name: string; content: string }>,
   mimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -156,7 +171,7 @@ function createStoredZip(
 
   for (const file of files) {
     const nameBytes = encoder.encode(file.name);
-    const dataBytes = encoder.encode(file.content);
+    const dataBytes = decodeDataUrlToBytes(file.content) ?? encoder.encode(file.content);
     const crc = crc32(dataBytes);
 
     const localHeader = new Uint8Array(30 + nameBytes.length);
@@ -318,7 +333,7 @@ export async function performResumeExport(
   const filename = `${baseName}.pdf`;
   const pdfBlob =
     previewStyleMode === 'latex'
-      ? await buildLatexFaithfulPdf(latexSource)
+      ? await buildLatexFaithfulPdf(latexSource, doc.files, doc.data.personal.photoUrl)
       : await buildTemplateMatchedPdf(doc);
   triggerBlobDownload(pdfBlob, filename);
   return filename;

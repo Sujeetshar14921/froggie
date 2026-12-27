@@ -1,11 +1,21 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
-import { getTemplateMeta } from '../../constants/templates';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { resolveTemplateDocumentKind } from '../../constants/templates';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { useListServerTemplatesQuery } from '../../store/api/resumeApi';
-import { zoomIn, zoomOut } from '../../store/slices/editorUiSlice';
-import { setPreviewStyleMode } from '../../store/slices/resumeHistorySlice';
-import type { ProjectFile, TemplateMeta } from '../../types/resume';
+import { showToast, zoomIn, zoomOut } from '../../store/slices/editorUiSlice';
+import {
+  applyServerTemplate,
+  setPreviewStyleMode,
+} from '../../store/slices/resumeHistorySlice';
+import type { ProjectFile, ServerTemplateItem } from '../../types/resume';
 import { cn } from '../../utils/cn';
+import {
+  canApplyTemplateToEntryFile,
+  COVER_LETTER_ENTRY_FILE,
+  getEntryFileBasename,
+  getRequiredEntryFileForKind,
+  RESUME_ENTRY_FILE,
+} from '../../utils/documentKind';
 import {
   mergeLatexDiagnosticWithIssues,
   scanProjectLatexIssues,
@@ -18,9 +28,11 @@ import {
 import { LatexAiDiagnosticsPanel } from '../ai/LatexAiDiagnosticsPanel';
 import { ErrorBoundary } from '../common/ErrorBoundary';
 import { LoadingOverlay } from '../common/LoadingOverlay';
+import { TemplateLivePreview } from '../templates/TemplateLivePreview';
 import { A4PreviewSheet } from './A4PreviewSheet';
 import { CoverLetterPreviewSheet } from './CoverLetterPreviewSheet';
 import { LatexFaithfulSheet } from './LatexFaithfulSheet';
+import { resolveTemplateMeta } from '../../services/templateMeta';
 
 interface PreviewPaneProps {
   onCompile: () => void;
@@ -52,9 +64,14 @@ export function PreviewPane({ onCompile, className }: PreviewPaneProps) {
     latexDiagnostic,
     lastCompileDurationMs,
   } = useAppSelector((state) => state.resumeHistory);
-  const { data: serverTemplates = [] } = useListServerTemplatesQuery();
+  const { data: serverTemplates = [], isLoading: isTemplatesLoading } =
+    useListServerTemplatesQuery();
   const [pageCount, setPageCount] = useState(1);
   const [viewOverride, setViewOverride] = useState<'auto' | 'errors' | 'resume'>('auto');
+  const [templatesOpen, setTemplatesOpen] = useState(false);
+  const [failedThumbIds, setFailedThumbIds] = useState<Record<string, boolean>>({});
+  const templatesTriggerRef = useRef<HTMLButtonElement>(null);
+  const templatesDrawerRef = useRef<HTMLElement>(null);
 
   const projectFiles = useMemo(() => present.files ?? [], [present.files]);
   const lastCompiledFiles = useMemo(
@@ -63,8 +80,12 @@ export function PreviewPane({ onCompile, className }: PreviewPaneProps) {
   );
   const entryFile = present.entryFile || DEFAULT_ENTRY_FILE;
   const resolvedPreview = useMemo(
-    () => resolvePreviewDocumentSource(lastCompiledFiles, entryFile),
-    [lastCompiledFiles, entryFile],
+    () =>
+      resolvePreviewDocumentSource(lastCompiledFiles, entryFile, {
+        title: present.title,
+        storedKind: present.documentKind,
+      }),
+    [lastCompiledFiles, entryFile, present.title, present.documentKind],
   );
   const projectIssues = useMemo(
     () => scanProjectLatexIssues(lastCompiledFiles, entryFile, activeFilePath),
@@ -100,25 +121,73 @@ export function PreviewPane({ onCompile, className }: PreviewPaneProps) {
     (viewOverride === 'errors' || (viewOverride === 'auto' && hasBlockingError));
 
   const docKind = resolvedPreview.documentKind;
-  const templateMeta = useMemo<TemplateMeta>(() => {
-    const baseMeta = getTemplateMeta(present.template);
-    const serverMatch = serverTemplates.find((t) => t.id === present.template);
-    if (!serverMatch) return baseMeta;
-    const accentHex = serverMatch.accentHex || baseMeta.accentHex;
-    return {
-      ...baseMeta,
-      id: serverMatch.id,
-      name: serverMatch.name || baseMeta.name,
-      selectLabel: serverMatch.name || baseMeta.selectLabel,
-      description: serverMatch.description || baseMeta.description,
-      entryFile: serverMatch.entryFile || baseMeta.entryFile,
-      supportsPhoto: Boolean(serverMatch.supportsPhoto ?? baseMeta.supportsPhoto),
-      hasColor: Boolean(accentHex && accentHex !== '#171D16'),
-      accentHex,
-      secondaryHex: serverMatch.secondaryHex ?? baseMeta.secondaryHex,
-    };
-  }, [present.template, serverTemplates]);
+  const templateMeta = useMemo(
+    () =>
+      resolveTemplateMeta(
+        present.template,
+        serverTemplates.find((t) => t.id === present.template),
+        lastCompiledFiles.map((f) => f.content).join('\n') || compiledLatexSource,
+      ),
+    [present.template, serverTemplates, lastCompiledFiles, compiledLatexSource],
+  );
   const showTemplateRenderer = previewStyleMode === 'template';
+  const entryBase = getEntryFileBasename(entryFile);
+  const supportsTemplatesForEntry =
+    entryBase === RESUME_ENTRY_FILE || entryBase === COVER_LETTER_ENTRY_FILE;
+
+  const visibleTemplates = useMemo(() => {
+    if (!supportsTemplatesForEntry) return [];
+    const targetKind = entryBase === COVER_LETTER_ENTRY_FILE ? 'cover-letter' : 'resume';
+    return serverTemplates.filter((tpl) => resolveTemplateDocumentKind(tpl) === targetKind);
+  }, [serverTemplates, entryBase, supportsTemplatesForEntry]);
+
+  useEffect(() => {
+    if (!supportsTemplatesForEntry && templatesOpen) {
+      setTemplatesOpen(false);
+    }
+  }, [supportsTemplatesForEntry, templatesOpen]);
+
+  useEffect(() => {
+    if (!templatesOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTemplatesOpen(false);
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        templatesDrawerRef.current?.contains(target) ||
+        templatesTriggerRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setTemplatesOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('mousedown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [templatesOpen]);
+
+  const handleSelectTemplate = (tpl: ServerTemplateItem) => {
+    const tplKind = resolveTemplateDocumentKind(tpl);
+    if (!canApplyTemplateToEntryFile(entryFile, tplKind)) {
+      const requiredEntry = getRequiredEntryFileForKind(tplKind);
+      dispatch(
+        showToast({
+          message:
+            tplKind === 'cover-letter'
+              ? `Main file "${entryBase}" hai — Cover Letter template apply karne ke liye main file ka naam "${requiredEntry}" hona mandatory hai.`
+              : `Main file "${entryBase}" hai — Resume template apply karne ke liye main file ka naam "${requiredEntry}" hona mandatory hai.`,
+          variant: 'warning',
+        }),
+      );
+      return;
+    }
+    dispatch(applyServerTemplate(tpl));
+    dispatch(showToast({ message: `Applied "${tpl.name}" template`, variant: 'success' }));
+  };
 
   return (
     <section
@@ -130,50 +199,88 @@ export function PreviewPane({ onCompile, className }: PreviewPaneProps) {
     >
       <div className="h-11 shrink-0 px-gutter-md lg:px-gutter-lg border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low flex items-center justify-between gap-gutter-sm">
         <div className="flex items-center gap-gutter-xs min-w-0">
-          <span
-            className="material-symbols-outlined text-title-md text-light-primary dark:text-dark-primary shrink-0"
-            aria-hidden="true"
-          >
-            picture_as_pdf
-          </span>
-          <span className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface truncate">
-            {showTemplateRenderer ? templateMeta.name : 'Live PDF Preview'}
-          </span>
+          {supportsTemplatesForEntry ? (
+            <>
+              <button
+                ref={templatesTriggerRef}
+                type="button"
+                onClick={() => setTemplatesOpen((prev) => !prev)}
+                aria-expanded={templatesOpen}
+                aria-haspopup="listbox"
+                title={`Active template: ${templateMeta.name}`}
+                className={cn(
+                  'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border transition-colors shrink-0',
+                  templatesOpen
+                    ? 'border-light-primary dark:border-dark-primary bg-light-primary/12 dark:bg-dark-primary/18 text-light-primary dark:text-dark-primary'
+                    : 'border-light-outline-variant/80 dark:border-dark-outline-variant/80 bg-light-surface-container-lowest dark:bg-dark-surface-container hover:border-light-primary dark:hover:border-dark-primary text-light-on-surface dark:text-dark-on-surface',
+                )}
+              >
+                <span
+                  className="material-symbols-outlined text-[15px] text-light-primary dark:text-dark-primary shrink-0"
+                  aria-hidden="true"
+                >
+                  palette
+                </span>
+                <span className="font-label text-label-md font-medium">Templates</span>
+                <span
+                  className={cn(
+                    'material-symbols-outlined text-[16px] opacity-75 shrink-0 transition-transform',
+                    templatesOpen && 'rotate-180',
+                  )}
+                  aria-hidden="true"
+                >
+                  expand_more
+                </span>
+              </button>
 
-          <div
-            role="tablist"
-            aria-label="Preview render mode"
-            className="ml-1 inline-flex items-center rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container p-0.5 shrink-0"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={previewStyleMode === 'template'}
-              onClick={() => dispatch(setPreviewStyleMode('template'))}
-              className={cn(
-                'px-2 py-0.5 rounded font-label text-[11px] transition-colors',
-                previewStyleMode === 'template'
-                  ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-high text-light-primary dark:text-dark-primary font-semibold shadow-sm'
-                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface',
-              )}
-            >
-              Template
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={previewStyleMode === 'latex'}
-              onClick={() => dispatch(setPreviewStyleMode('latex'))}
-              className={cn(
-                'px-2 py-0.5 rounded font-label text-[11px] transition-colors',
-                previewStyleMode === 'latex'
-                  ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-high text-light-primary dark:text-dark-primary font-semibold shadow-sm'
-                  : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface',
-              )}
-            >
-              LaTeX
-            </button>
-          </div>
+              <div
+                role="tablist"
+                aria-label="Preview render mode"
+                className="ml-1 inline-flex items-center rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container dark:bg-dark-surface-container p-0.5 shrink-0"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={previewStyleMode === 'template'}
+                  onClick={() => dispatch(setPreviewStyleMode('template'))}
+                  className={cn(
+                    'px-2 py-0.5 rounded font-label text-[11px] transition-colors',
+                    previewStyleMode === 'template'
+                      ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-high text-light-primary dark:text-dark-primary font-semibold shadow-sm'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface',
+                  )}
+                >
+                  Template
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={previewStyleMode === 'latex'}
+                  onClick={() => dispatch(setPreviewStyleMode('latex'))}
+                  className={cn(
+                    'px-2 py-0.5 rounded font-label text-[11px] transition-colors',
+                    previewStyleMode === 'latex'
+                      ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-high text-light-primary dark:text-dark-primary font-semibold shadow-sm'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface',
+                  )}
+                >
+                  LaTeX
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="flex items-center gap-gutter-xs min-w-0">
+              <span
+                className="material-symbols-outlined text-title-md text-light-primary dark:text-dark-primary shrink-0"
+                aria-hidden="true"
+              >
+                picture_as_pdf
+              </span>
+              <span className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface truncate">
+                Live PDF Preview
+              </span>
+            </div>
+          )}
 
           {issueCount > 0 ? (
             <button
@@ -294,10 +401,97 @@ export function PreviewPane({ onCompile, className }: PreviewPaneProps) {
         </div>
       ) : null}
 
-      <div
-        data-testid="preview-scroll-region"
-        className="relative flex-1 min-h-0 overflow-auto overscroll-contain p-gutter-md lg:p-gutter-xl"
-      >
+      <div className="relative flex-1 min-h-0 flex overflow-hidden">
+        {templatesOpen && supportsTemplatesForEntry ? (
+          <aside
+            ref={templatesDrawerRef}
+            role="listbox"
+            aria-label="Template previews"
+            className="w-44 sm:w-52 h-full shrink-0 border-r border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low flex flex-col max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-30 max-md:shadow-2xl"
+          >
+
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2.5 flex flex-col gap-2.5">
+              {isTemplatesLoading ? (
+                [0, 1, 2, 3].map((i) => (
+                  <div
+                    key={i}
+                    className="aspect-[210/297] w-full shrink-0 rounded-md bg-light-surface-container-high dark:bg-dark-surface-container-high animate-pulse"
+                  />
+                ))
+              ) : visibleTemplates.length === 0 ? (
+                <div className="py-6 text-center text-[11px] text-light-on-surface-variant">
+                  No templates available
+                </div>
+              ) : (
+                visibleTemplates.map((tpl) => {
+                  const isActive = present.template === tpl.id;
+                  const tplKind = resolveTemplateDocumentKind(tpl);
+                  const isEntryAllowed = canApplyTemplateToEntryFile(entryFile, tplKind);
+                  const showThumb = Boolean(tpl.thumbnailUrl && !failedThumbIds[tpl.id]);
+
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isActive}
+                      aria-disabled={!isEntryAllowed}
+                      title={tpl.name}
+                      aria-label={tpl.name}
+                      onClick={() => handleSelectTemplate(tpl)}
+                      className={cn(
+                        'relative aspect-[210/297] w-full shrink-0 rounded-md overflow-hidden bg-white shadow-sm transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-light-primary',
+                        !isEntryAllowed
+                          ? 'opacity-65 cursor-not-allowed border border-light-outline-variant/60'
+                          : isActive
+                            ? 'ring-2 ring-light-primary dark:ring-dark-primary shadow-md'
+                            : 'border border-light-outline-variant/60 dark:border-dark-outline-variant/50 hover:shadow-md hover:border-light-primary/70',
+                      )}
+                    >
+                      {showThumb ? (
+                        <img
+                          src={tpl.thumbnailUrl}
+                          alt={tpl.name}
+                          loading="lazy"
+                          onError={() =>
+                            setFailedThumbIds((prev) => ({
+                              ...prev,
+                              [tpl.id]: true,
+                            }))
+                          }
+                          className="w-full h-full object-cover object-top"
+                        />
+                      ) : (
+                        <TemplateLivePreview tpl={tpl} />
+                      )}
+
+                      {isActive ? (
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary flex items-center justify-center shadow"
+                        >
+                          <span className="material-symbols-outlined text-[13px]">check</span>
+                        </span>
+                      ) : !isEntryAllowed ? (
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-1.5 right-1.5 w-5 h-5 rounded-full bg-slate-900/80 text-white flex items-center justify-center shadow"
+                        >
+                          <span className="material-symbols-outlined text-[12px]">lock</span>
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </aside>
+        ) : null}
+
+        <div
+          data-testid="preview-scroll-region"
+          className="relative flex-1 min-w-0 min-h-0 overflow-auto overscroll-contain p-gutter-md lg:p-gutter-xl"
+        >
         {isRefreshingPreview ? <LoadingOverlay message="Compiling LaTeX preview..." /> : null}
 
         {showingErrors ? (
@@ -315,7 +509,7 @@ export function PreviewPane({ onCompile, className }: PreviewPaneProps) {
             title="Preview render failed"
             description="Unable to render the A4 sheet. Try refreshing the preview."
             resetKeys={[
-              compiledLatexSource.length,
+              compiledLatexSource,
               zoom,
               entryFile,
               present.template,
@@ -324,11 +518,12 @@ export function PreviewPane({ onCompile, className }: PreviewPaneProps) {
             ]}
             onReset={onCompile}
           >
-            {showTemplateRenderer ? (
+            {showTemplateRenderer && supportsTemplatesForEntry ? (
               docKind === 'cover-letter' ? (
                 <CoverLetterPreviewSheet
                   latexSource={compiledLatexSource}
                   data={present.data}
+                  projectFiles={lastCompiledFiles}
                   template={present.template}
                   templateMeta={templateMeta}
                   zoom={zoom}
@@ -341,12 +536,16 @@ export function PreviewPane({ onCompile, className }: PreviewPaneProps) {
                   sectionLabels={present.sectionLabels}
                   template={present.template}
                   templateMeta={templateMeta}
+                  latexSource={compiledLatexSource}
+                  projectFiles={lastCompiledFiles}
                   zoom={zoom}
                   onPageCountChange={setPageCount}
                 />
               ) : (
                 <LatexFaithfulSheet
                   latexSource={compiledLatexSource}
+                  projectFiles={lastCompiledFiles}
+                  photoUrl={present.data.personal.photoUrl}
                   zoom={zoom}
                   onPageCountChange={setPageCount}
                 />
@@ -354,12 +553,15 @@ export function PreviewPane({ onCompile, className }: PreviewPaneProps) {
             ) : (
               <LatexFaithfulSheet
                 latexSource={compiledLatexSource}
+                projectFiles={lastCompiledFiles}
+                photoUrl={present.data.personal.photoUrl}
                 zoom={zoom}
                 onPageCountChange={setPageCount}
               />
             )}
           </ErrorBoundary>
         )}
+        </div>
       </div>
     </section>
   );

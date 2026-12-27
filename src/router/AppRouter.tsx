@@ -1,7 +1,7 @@
-import { lazy, Suspense, type ReactNode } from 'react';
+import { lazy, type ReactNode } from 'react';
 import { createBrowserRouter, Navigate, RouterProvider, useLocation } from 'react-router-dom';
 import { Button } from '../components/common/Button';
-import { WorkspaceSkeleton } from '../components/common/LoadingOverlay';
+import { MinDurationSuspense } from '../components/common/LoadingOverlay';
 import { AppLayout } from '../components/layout/AppLayout';
 import { useAppSelector } from '../store';
 
@@ -45,6 +45,10 @@ const LazyAuthCallbackPage = lazy(() =>
   import('../pages/AuthCallbackPage').then((m) => ({ default: m.AuthCallbackPage })),
 );
 
+const LazyNotFoundPage = lazy(() =>
+  import('../pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })),
+);
+
 function RequireAuth({ children }: { children: ReactNode }) {
   const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);
   const location = useLocation();
@@ -82,7 +86,7 @@ function RouteErrorFallback() {
 }
 
 function withSuspense(node: ReactNode) {
-  return <Suspense fallback={<WorkspaceSkeleton />}>{node}</Suspense>;
+  return <MinDurationSuspense>{node}</MinDurationSuspense>;
 }
 
 function RootRedirect() {
@@ -175,7 +179,7 @@ const router = createBrowserRouter([
       },
       {
         path: '*',
-        element: <Navigate to="/dashboard" replace />,
+        element: withSuspense(<LazyNotFoundPage />),
       },
     ],
   },

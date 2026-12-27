@@ -5,10 +5,17 @@ import { PersistentCacheStore } from '../utils/cacheManager';
 import { parseLatexToResumeDocument } from '../utils/latexGenerator';
 import {
   buildProjectFilesFromResume,
+  canApplyTemplateToEntryFile,
+  COVER_LETTER_ENTRY_FILE,
   DEFAULT_ENTRY_FILE,
+  getEntryFileBasename,
+  inferDocumentKind,
+  isProjectImageFile,
   normalizeProjectPath,
+  resolveAvatarPhotoUrl,
   resolveDocumentKindFromEntryFile,
   resolveProjectSource,
+  RESUME_ENTRY_FILE,
 } from '../utils/latexProject';
 import { apiFetchJson } from './apiClient';
 
@@ -129,6 +136,26 @@ function hasEditedUserContent(doc: ResumeDocument): boolean {
   return false;
 }
 
+function hasNonStarterProjectFiles(doc: ResumeDocument): boolean {
+  const files = doc.files ?? [];
+  if (files.length === 0) return false;
+  const nonEmpty = files.filter((f) => (f.content ?? '').trim().length > 0);
+  if (nonEmpty.length === 0) return false;
+
+  if (doc.template === 'custom-latex' || doc.template === 'custom-cover-letter') {
+    return true;
+  }
+
+  const combined = nonEmpty.map((f) => f.content ?? '').join('\n');
+  // Detect untouched Froggie blank starter boilerplate so fresh projects still adopt template seed text cleanly
+  const isUntouchedBlankStarter =
+    combined.includes('University / Institute') &&
+    combined.includes('Job Title / Role') &&
+    combined.includes('Project Name');
+
+  return !isUntouchedBlankStarter;
+}
+
 export function applyServerTemplateToDocument(
   baseDoc: ResumeDocument,
   tpl: ServerTemplateItem,
@@ -141,30 +168,44 @@ export function applyServerTemplateToDocument(
   const tplEntry = normalizeProjectPath(tpl.entryFile || DEFAULT_ENTRY_FILE);
   const baseEntry = normalizeProjectPath(baseDoc.entryFile || DEFAULT_ENTRY_FILE);
   const tplKind = resolveDocumentKindFromEntryFile(tplEntry);
-  const baseKind = resolveDocumentKindFromEntryFile(baseEntry);
+  const baseLatexSample = (baseDoc.files ?? []).map((f) => f.content ?? '').join('\n');
+  const baseKind = inferDocumentKind({
+    entryFile: baseEntry,
+    title: baseDoc.title,
+    latexContent: baseLatexSample,
+    storedKind: baseDoc.documentKind,
+  });
   const enforceSameKind = options?.enforceSameKind ?? !newId;
-
-  if (enforceSameKind && baseKind !== tplKind) {
-    if (baseKind === 'resume') {
+  const baseEntryName = getEntryFileBasename(baseEntry);
+  if (enforceSameKind && !canApplyTemplateToEntryFile(baseEntry, tplKind)) {
+    if (tplKind === 'cover-letter') {
       throw new Error(
-        'Resume project (resume.tex) par sirf Resume template apply ho sakta hai.',
-      );
-    }
-    if (baseKind === 'cover-letter') {
-      throw new Error(
-        'Cover Letter project (cover-letter.tex) par sirf Cover Letter template apply ho sakta hai.',
+        `Cover Letter template apply karne ke liye main file ka naam "${COVER_LETTER_ENTRY_FILE}" hona mandatory hai (abhi "${baseEntryName}" hai).`,
       );
     }
     throw new Error(
-      `${baseEntry} project par sirf matching type ka template apply ho sakta hai.`,
+      `Resume template apply karne ke liye main file ka naam "${RESUME_ENTRY_FILE}" hona mandatory hai (abhi "${baseEntryName}" hai).`,
+    );
+  }
+  const isStrictKindMismatch =
+    (baseKind === 'resume' || baseKind === 'cover-letter') && baseKind !== tplKind;
+
+  if (enforceSameKind && isStrictKindMismatch) {
+    if (baseKind === 'resume') {
+      throw new Error(
+        'Resume project par sirf Resume template apply ho sakta hai.',
+      );
+    }
+    throw new Error(
+      'Cover Letter project par sirf Cover Letter template apply ho sakta hai.',
     );
   }
 
+  const finalKind =
+    baseKind === 'resume' || baseKind === 'cover-letter' ? baseKind : tplKind;
   const shouldPreserve = options?.preserveExistingContent ?? !newId;
   const hasExistingContent =
-    baseKind !== 'resume'
-      ? Boolean(baseDoc.files && baseDoc.files.some((f) => f.content.trim().length > 0))
-      : hasEditedUserContent(baseDoc);
+    hasNonStarterProjectFiles(baseDoc) || hasEditedUserContent(baseDoc);
 
   if (shouldPreserve && hasExistingContent) {
     const existingFiles =
@@ -186,10 +227,17 @@ export function applyServerTemplateToDocument(
       };
     });
 
+    const resolvedSource = resolveProjectSource(updatedFiles, entryPath);
+    const syncedDoc =
+      finalKind === 'resume'
+        ? parseLatexToResumeDocument(resolvedSource, baseDoc)
+        : structuredClone(baseDoc);
+
     return {
-      ...structuredClone(baseDoc),
+      ...syncedDoc,
+      id: baseDoc.id,
       title: newTitle?.trim() || baseDoc.title,
-      documentKind: baseKind,
+      documentKind: finalKind,
       template: tpl.id,
       entryFile: entryPath,
       folders: baseDoc.folders && baseDoc.folders.length > 0 ? baseDoc.folders : ['sections'],
@@ -202,7 +250,22 @@ export function applyServerTemplateToDocument(
     ...tpl,
     entryFile: tplEntry,
   });
-  const compiled = resolveProjectSource(files, entryFile);
+  const preservedImages = (baseDoc.files ?? []).filter(
+    (f) =>
+      isProjectImageFile(f) &&
+      !files.some(
+        (tf) => normalizeProjectPath(tf.path).toLowerCase() === normalizeProjectPath(f.path).toLowerCase(),
+      ),
+  );
+  const mergedFiles = [...files, ...preservedImages];
+  const mergedFolders = new Set<string>(folders.length > 0 ? folders : ['sections']);
+  for (const img of preservedImages) {
+    const clean = normalizeProjectPath(img.path);
+    const slash = clean.lastIndexOf('/');
+    if (slash > 0) mergedFolders.add(clean.slice(0, slash));
+  }
+  const compiled = resolveProjectSource(mergedFiles, entryFile);
+  const effectivePhotoUrl = resolveAvatarPhotoUrl(mergedFiles, baseDoc.data.personal.photoUrl);
 
   const seedDoc: ResumeDocument = {
     ...structuredClone(baseDoc),
@@ -211,8 +274,15 @@ export function applyServerTemplateToDocument(
     documentKind: resolveDocumentKindFromEntryFile(entryFile),
     template: tpl.id,
     entryFile,
-    folders: folders.length > 0 ? folders : ['sections'],
-    files,
+    folders: Array.from(mergedFolders),
+    files: mergedFiles,
+    data: {
+      ...baseDoc.data,
+      personal: {
+        ...baseDoc.data.personal,
+        photoUrl: effectivePhotoUrl,
+      },
+    },
     updatedAt: new Date().toISOString(),
   };
 
@@ -229,12 +299,12 @@ export function applyServerTemplateToDocument(
     template: tpl.id,
     entryFile,
     folders: seedDoc.folders,
-    files,
+    files: mergedFiles,
     data: {
       ...parsed.data,
       personal: {
         ...parsed.data.personal,
-        photoUrl: baseDoc.data.personal.photoUrl || parsed.data.personal.photoUrl,
+        photoUrl: effectivePhotoUrl || parsed.data.personal.photoUrl,
       },
     },
     updatedAt: seedDoc.updatedAt,

@@ -8,6 +8,7 @@ import type {
 import {
   COVER_LETTER_ENTRY_FILE,
   DEFAULT_ENTRY_FILE,
+  inferDocumentKind,
   resolveDocumentKindFromEntryFile,
 } from '../utils/documentKind';
 
@@ -23,6 +24,28 @@ const DEFAULT_TEMPLATE_META: TemplateMeta = {
 
 const BUILTIN_TEMPLATE_METAS: Record<string, TemplateMeta> = {
   classic: DEFAULT_TEMPLATE_META,
+  'custom-latex': {
+    id: 'custom-latex',
+    name: 'Custom LaTeX (No Template)',
+    selectLabel: 'Custom LaTeX (No Template)',
+    description: 'Write or import your own arbitrary LaTeX structure with clickable links and custom layouts.',
+    entryFile: DEFAULT_ENTRY_FILE,
+    documentKind: 'resume',
+    supportsPhoto: true,
+    hasColor: true,
+    accentHex: '#1E3A5F',
+  },
+  'custom-cover-letter': {
+    id: 'custom-cover-letter',
+    name: 'Custom Cover Letter (No Template)',
+    selectLabel: 'Custom Cover Letter (No Template)',
+    description: 'Blank custom LaTeX cover letter with full syntax, links, and formatting support.',
+    entryFile: COVER_LETTER_ENTRY_FILE,
+    documentKind: 'cover-letter',
+    supportsPhoto: true,
+    hasColor: true,
+    accentHex: '#1E3A5F',
+  },
   minimal: {
     id: 'minimal',
     name: 'Swiss Typographic Minimal',
@@ -341,9 +364,18 @@ export function resolveTemplateDocumentKind(
 }
 
 export function resolveResumeDocumentKind(
-  doc: Pick<ResumeDocument, 'entryFile'>,
+  doc: Partial<Pick<ResumeDocument, 'entryFile' | 'title' | 'documentKind' | 'files'>>,
 ): DocumentKind {
-  return resolveDocumentKindFromEntryFile(doc.entryFile);
+  const sampleLatex = (doc.files ?? [])
+    .filter((f) => !/^data:image\//i.test(f.content ?? ''))
+    .map((f) => f.content ?? '')
+    .join('\n');
+  return inferDocumentKind({
+    entryFile: doc.entryFile,
+    title: doc.title,
+    latexContent: sampleLatex,
+    storedKind: doc.documentKind,
+  });
 }
 
 const dynamicTemplateMap = new Map<string, TemplateMeta>();
