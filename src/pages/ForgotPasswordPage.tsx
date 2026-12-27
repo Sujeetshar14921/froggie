@@ -12,16 +12,22 @@ import {
 } from '../store/api/authApi';
 import { setPendingResetEmail } from '../store/slices/authSlice';
 import { showToast } from '../store/slices/editorUiSlice';
-import type { ForgotPasswordEmailValues, ResetPasswordValues } from '../types/auth';
+import type { ForgotPasswordEmailValues } from '../types/auth';
+
+interface ChangePasswordFormValues {
+  newPassword: string;
+  confirmPassword: string;
+}
 
 export function ForgotPasswordPage() {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const pendingEmail = useAppSelector((state) => state.auth.pendingResetEmail);
 
-  const [step, setStep] = useState<'email' | 'reset'>('email');
+  const [step, setStep] = useState<'email' | 'sent' | 'reset'>('email');
   const [targetEmail, setTargetEmail] = useState<string>(pendingEmail ?? '');
   const [recoveryAccessToken, setRecoveryAccessToken] = useState<string | null>(null);
+  const [recoveryTokenHash, setRecoveryTokenHash] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [showNewPassword, setShowNewPassword] = useState(false);
@@ -33,8 +39,8 @@ export function ForgotPasswordPage() {
     defaultValues: { email: pendingEmail ?? '' },
   });
 
-  const resetForm = useForm<ResetPasswordValues>({
-    defaultValues: { code: '', newPassword: '', confirmPassword: '' },
+  const resetForm = useForm<ChangePasswordFormValues>({
+    defaultValues: { newPassword: '', confirmPassword: '' },
   });
 
   useEffect(() => {
@@ -43,6 +49,7 @@ export function ForgotPasswordPage() {
       : window.location.hash;
     const hashParams = new URLSearchParams(hashStr);
     const searchParams = new URLSearchParams(window.location.search);
+
     const errDesc =
       searchParams.get('error_description') ||
       hashParams.get('error_description') ||
@@ -52,12 +59,22 @@ export function ForgotPasswordPage() {
       setErrorMessage(errDesc);
       return;
     }
+
     const accessToken = hashParams.get('access_token');
-    const type = hashParams.get('type');
+    const tokenHash = searchParams.get('token_hash') || hashParams.get('token_hash');
+    const type = hashParams.get('type') || searchParams.get('type');
+
     if (accessToken && (!type || type === 'recovery')) {
       setRecoveryAccessToken(accessToken);
       setStep('reset');
-      setInfoMessage('Recovery link verified. Enter your new password below.');
+      setInfoMessage('Reset link verified. Enter your new password below.');
+      return;
+    }
+
+    if (tokenHash && (!type || type === 'recovery')) {
+      setRecoveryTokenHash(tokenHash);
+      setStep('reset');
+      setInfoMessage('Reset link verified. Enter your new password below.');
     }
   }, []);
 
@@ -70,44 +87,44 @@ export function ForgotPasswordPage() {
       setTargetEmail(normalized);
       dispatch(setPendingResetEmail(normalized));
       setInfoMessage(res.message);
-      setStep('reset');
+      setStep('sent');
     } catch (err) {
       setErrorMessage(
         typeof err === 'object' && err !== null && 'message' in err
           ? String((err as { message: unknown }).message)
-          : 'Unable to send OTP email.',
+          : 'Unable to send reset link.',
       );
     }
   };
 
-  const handleResendOtp = async () => {
+  const handleResendLink = async () => {
     const emailToSend = (targetEmail || pendingEmail || emailForm.getValues('email')).trim().toLowerCase();
     if (!emailToSend) return;
     setErrorMessage(null);
     try {
       const res = await requestReset({ email: emailToSend }).unwrap();
       setInfoMessage(res.message);
-      dispatch(showToast({ message: 'OTP re-sent to your email.', variant: 'success' }));
+      dispatch(showToast({ message: 'Password reset link re-sent to your email.', variant: 'success' }));
     } catch (err) {
       setErrorMessage(
         typeof err === 'object' && err !== null && 'message' in err
           ? String((err as { message: unknown }).message)
-          : 'Unable to resend OTP right now.',
+          : 'Unable to resend reset link right now.',
       );
     }
   };
 
-  const handleConfirmReset = async (values: ResetPasswordValues) => {
+  const handleConfirmReset = async (values: ChangePasswordFormValues) => {
+    if (!recoveryAccessToken && !recoveryTokenHash) {
+      setErrorMessage('Reset link is missing or expired. Request a new password reset link.');
+      return;
+    }
     setErrorMessage(null);
     try {
-      const resolvedEmail = (targetEmail || pendingEmail || emailForm.getValues('email')).trim().toLowerCase();
       const res = await confirmReset({
         ...(recoveryAccessToken
           ? { accessToken: recoveryAccessToken }
-          : {
-              email: resolvedEmail,
-              code: values.code.trim(),
-            }),
+          : { tokenHash: recoveryTokenHash! }),
         newPassword: values.newPassword,
       }).unwrap();
 
@@ -118,7 +135,7 @@ export function ForgotPasswordPage() {
       setErrorMessage(
         typeof err === 'object' && err !== null && 'message' in err
           ? String((err as { message: unknown }).message)
-          : 'Unable to reset password.',
+          : 'Unable to update password. Request a fresh reset link and try again.',
       );
     }
   };
@@ -126,16 +143,24 @@ export function ForgotPasswordPage() {
   const newPass = resetForm.watch('newPassword');
   const displayEmail = targetEmail || pendingEmail || 'your inbox';
 
+  const headerTitle =
+    step === 'email'
+      ? 'Reset password'
+      : step === 'sent'
+        ? 'Check your email'
+        : 'Set new password';
+
+  const headerSubtitle =
+    step === 'email'
+      ? 'Enter your registered email address to receive a password reset link.'
+      : step === 'sent'
+        ? `Open the reset link sent to ${displayEmail} to open the password change form.`
+        : 'Your reset link is verified — choose a strong new password below.';
+
   return (
     <AuthCardShell
-      title={step === 'email' ? 'Reset password with OTP' : 'Verify OTP & set password'}
-      subtitle={
-        step === 'email'
-          ? 'Enter your registered email address to receive a 6-digit password reset OTP.'
-          : recoveryAccessToken
-            ? 'Your recovery link is active — choose a strong new password.'
-            : `Enter the 6-digit OTP sent to ${displayEmail}.`
-      }
+      title={headerTitle}
+      subtitle={headerSubtitle}
       footer={
         <p>
           Remembered your password?{' '}
@@ -151,13 +176,13 @@ export function ForgotPasswordPage() {
       {errorMessage && <AlertBanner variant="error" icon="error" description={errorMessage} />}
       {infoMessage && (
         <AlertBanner
-          variant={recoveryAccessToken ? 'success' : 'warning'}
-          icon={recoveryAccessToken ? 'verified' : 'mark_email_read'}
+          variant={step === 'reset' ? 'success' : 'warning'}
+          icon={step === 'reset' ? 'verified' : 'mark_email_read'}
           description={infoMessage}
         />
       )}
 
-      {step === 'email' ? (
+      {step === 'email' && (
         <form
           onSubmit={emailForm.handleSubmit(handleRequestEmail)}
           className="flex flex-col gap-3.5"
@@ -187,36 +212,45 @@ export function ForgotPasswordPage() {
             disabled={isRequesting}
             className="w-full py-2.5 rounded-lg font-semibold shadow-sm"
           >
-            {isRequesting ? 'Sending OTP...' : 'Send 6-Digit OTP'}
+            {isRequesting ? 'Sending reset link...' : 'Send Reset Link'}
           </Button>
         </form>
-      ) : (
+      )}
+
+      {step === 'sent' && (
+        <div className="flex flex-col gap-3">
+          <Button
+            type="button"
+            variant="primary"
+            icon="forward_to_inbox"
+            disabled={isRequesting}
+            className="w-full py-2.5 rounded-lg font-semibold shadow-sm"
+            onClick={() => void handleResendLink()}
+          >
+            {isRequesting ? 'Sending...' : 'Resend Reset Link'}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            icon="arrow_back"
+            className="w-full py-2.5 rounded-lg"
+            onClick={() => {
+              setStep('email');
+              setErrorMessage(null);
+              setInfoMessage(null);
+            }}
+          >
+            Use Different Email
+          </Button>
+        </div>
+      )}
+
+      {step === 'reset' && (
         <form
           onSubmit={resetForm.handleSubmit(handleConfirmReset)}
           className="flex flex-col gap-3.5"
           noValidate
         >
-          {!recoveryAccessToken && (
-            <FieldWrapper
-              label="6-Digit Email OTP"
-              error={resetForm.formState.errors.code?.message}
-              helperText="Enter the OTP sent to your email (or click the backup link in the email)."
-            >
-              <TextInput
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                leftIcon="key"
-                placeholder="Enter 6-digit OTP"
-                hasError={Boolean(resetForm.formState.errors.code)}
-                {...resetForm.register('code', {
-                  required: 'Enter the OTP sent to your email.',
-                  minLength: { value: 4, message: 'Enter at least 4 characters.' },
-                })}
-              />
-            </FieldWrapper>
-          )}
-
           <FieldWrapper
             label="New Password"
             error={resetForm.formState.errors.newPassword?.message}
@@ -266,44 +300,15 @@ export function ForgotPasswordPage() {
             />
           </FieldWrapper>
 
-          <div className="flex flex-col gap-2.5 pt-1">
-            <Button
-              type="submit"
-              variant="primary"
-              iconRight="arrow_forward"
-              disabled={isConfirming}
-              className="w-full py-2.5 rounded-lg font-semibold shadow-sm"
-            >
-              {isConfirming ? 'Updating password...' : 'Update Password'}
-            </Button>
-            {!recoveryAccessToken && (
-              <div className="grid grid-cols-2 gap-2.5">
-                <Button
-                  type="button"
-                  variant="outline"
-                  icon="forward_to_inbox"
-                  disabled={isRequesting}
-                  className="w-full py-2.5 rounded-lg"
-                  onClick={() => void handleResendOtp()}
-                >
-                  {isRequesting ? 'Sending...' : 'Resend OTP'}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  icon="arrow_back"
-                  className="w-full py-2.5 rounded-lg"
-                  onClick={() => {
-                    setStep('email');
-                    setErrorMessage(null);
-                    setInfoMessage(null);
-                  }}
-                >
-                  Change Email
-                </Button>
-              </div>
-            )}
-          </div>
+          <Button
+            type="submit"
+            variant="primary"
+            iconRight="arrow_forward"
+            disabled={isConfirming}
+            className="w-full py-2.5 rounded-lg font-semibold shadow-sm"
+          >
+            {isConfirming ? 'Updating password...' : 'Update Password'}
+          </Button>
         </form>
       )}
     </AuthCardShell>
