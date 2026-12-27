@@ -85,6 +85,28 @@ function withSuspense(node: ReactNode) {
   return <Suspense fallback={<WorkspaceSkeleton />}>{node}</Suspense>;
 }
 
+function RootRedirect() {
+  const hashStr = window.location.hash;
+  const searchStr = window.location.search;
+  const searchParams = new URLSearchParams(searchStr);
+  const hasAuthHash =
+    hashStr.includes('access_token=') ||
+    hashStr.includes('error=') ||
+    hashStr.includes('error_description=');
+  const hasAuthQuery = Boolean(
+    searchParams.get('code') ||
+      searchParams.get('token_hash') ||
+      searchParams.get('error') ||
+      searchParams.get('error_description'),
+  );
+
+  if (hasAuthHash || hasAuthQuery) {
+    return <Navigate to={`/auth/callback${searchStr}${hashStr}`} replace />;
+  }
+
+  return <Navigate to="/dashboard" replace />;
+}
+
 const router = createBrowserRouter([
   {
     path: '/',
@@ -93,7 +115,7 @@ const router = createBrowserRouter([
     children: [
       {
         index: true,
-        element: <Navigate to="/dashboard" replace />,
+        element: <RootRedirect />,
       },
       {
         path: 'dashboard',

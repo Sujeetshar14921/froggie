@@ -69,9 +69,17 @@ export function LoginPage() {
 
   useEffect(() => {
     const hashStr = window.location.hash;
-    const hasConfirmHash = hashStr.includes('access_token=') && hashStr.includes('type=');
-    const hasTokenHash = Boolean(searchParams.get('token_hash'));
-    if (hasConfirmHash || hasTokenHash) {
+    const hasAuthHash =
+      hashStr.includes('access_token=') ||
+      hashStr.includes('error=') ||
+      hashStr.includes('error_description=');
+    const hasAuthQuery = Boolean(
+      searchParams.get('token_hash') ||
+        searchParams.get('code') ||
+        searchParams.get('error') ||
+        searchParams.get('error_description'),
+    );
+    if (hasAuthHash || hasAuthQuery) {
       navigate(`/auth/callback${window.location.search}${hashStr}`, { replace: true });
     }
   }, [navigate, searchParams]);

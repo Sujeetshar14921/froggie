@@ -20,6 +20,7 @@ export function ForgotPasswordPage() {
   const pendingEmail = useAppSelector((state) => state.auth.pendingResetEmail);
 
   const [step, setStep] = useState<'email' | 'reset'>('email');
+  const [targetEmail, setTargetEmail] = useState<string>(pendingEmail ?? '');
   const [recoveryAccessToken, setRecoveryAccessToken] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -41,6 +42,16 @@ export function ForgotPasswordPage() {
       ? window.location.hash.slice(1)
       : window.location.hash;
     const hashParams = new URLSearchParams(hashStr);
+    const searchParams = new URLSearchParams(window.location.search);
+    const errDesc =
+      searchParams.get('error_description') ||
+      hashParams.get('error_description') ||
+      searchParams.get('error') ||
+      hashParams.get('error');
+    if (errDesc) {
+      setErrorMessage(errDesc);
+      return;
+    }
     const accessToken = hashParams.get('access_token');
     const type = hashParams.get('type');
     if (accessToken && (!type || type === 'recovery')) {
@@ -56,6 +67,7 @@ export function ForgotPasswordPage() {
     try {
       const normalized = values.email.trim().toLowerCase();
       const res = await requestReset({ email: normalized }).unwrap();
+      setTargetEmail(normalized);
       dispatch(setPendingResetEmail(normalized));
       setInfoMessage(res.message);
       setStep('reset');
@@ -63,7 +75,24 @@ export function ForgotPasswordPage() {
       setErrorMessage(
         typeof err === 'object' && err !== null && 'message' in err
           ? String((err as { message: unknown }).message)
-          : 'Unable to send reset email.',
+          : 'Unable to send OTP email.',
+      );
+    }
+  };
+
+  const handleResendOtp = async () => {
+    const emailToSend = (targetEmail || pendingEmail || emailForm.getValues('email')).trim().toLowerCase();
+    if (!emailToSend) return;
+    setErrorMessage(null);
+    try {
+      const res = await requestReset({ email: emailToSend }).unwrap();
+      setInfoMessage(res.message);
+      dispatch(showToast({ message: 'OTP re-sent to your email.', variant: 'success' }));
+    } catch (err) {
+      setErrorMessage(
+        typeof err === 'object' && err !== null && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Unable to resend OTP right now.',
       );
     }
   };
@@ -71,11 +100,12 @@ export function ForgotPasswordPage() {
   const handleConfirmReset = async (values: ResetPasswordValues) => {
     setErrorMessage(null);
     try {
+      const resolvedEmail = (targetEmail || pendingEmail || emailForm.getValues('email')).trim().toLowerCase();
       const res = await confirmReset({
         ...(recoveryAccessToken
           ? { accessToken: recoveryAccessToken }
           : {
-              email: pendingEmail || emailForm.getValues('email').trim().toLowerCase(),
+              email: resolvedEmail,
               code: values.code.trim(),
             }),
         newPassword: values.newPassword,
@@ -94,16 +124,17 @@ export function ForgotPasswordPage() {
   };
 
   const newPass = resetForm.watch('newPassword');
+  const displayEmail = targetEmail || pendingEmail || 'your inbox';
 
   return (
     <AuthCardShell
-      title={step === 'email' ? 'Reset password' : 'Set new password'}
+      title={step === 'email' ? 'Reset password with OTP' : 'Verify OTP & set password'}
       subtitle={
         step === 'email'
-          ? 'Enter your account email to receive a password recovery link & code.'
+          ? 'Enter your registered email address to receive a 6-digit password reset OTP.'
           : recoveryAccessToken
             ? 'Your recovery link is active — choose a strong new password.'
-            : `Enter the verification code sent to ${pendingEmail ?? 'your inbox'}.`
+            : `Enter the 6-digit OTP sent to ${displayEmail}.`
       }
       footer={
         <p>
@@ -156,7 +187,7 @@ export function ForgotPasswordPage() {
             disabled={isRequesting}
             className="w-full py-2.5 rounded-lg font-semibold shadow-sm"
           >
-            {isRequesting ? 'Sending reset link...' : 'Send Recovery Link'}
+            {isRequesting ? 'Sending OTP...' : 'Send 6-Digit OTP'}
           </Button>
         </form>
       ) : (
@@ -167,17 +198,19 @@ export function ForgotPasswordPage() {
         >
           {!recoveryAccessToken && (
             <FieldWrapper
-              label="Email Recovery Code"
+              label="6-Digit Email OTP"
               error={resetForm.formState.errors.code?.message}
-              helperText="Or open the recovery link in your email to skip entering a code."
+              helperText="Enter the OTP sent to your email (or click the backup link in the email)."
             >
               <TextInput
                 type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
                 leftIcon="key"
-                placeholder="6-digit code from email"
+                placeholder="Enter 6-digit OTP"
                 hasError={Boolean(resetForm.formState.errors.code)}
                 {...resetForm.register('code', {
-                  required: 'Enter the recovery code from your email.',
+                  required: 'Enter the OTP sent to your email.',
                   minLength: { value: 4, message: 'Enter at least 4 characters.' },
                 })}
               />
@@ -244,18 +277,31 @@ export function ForgotPasswordPage() {
               {isConfirming ? 'Updating password...' : 'Update Password'}
             </Button>
             {!recoveryAccessToken && (
-              <Button
-                variant="outline"
-                icon="arrow_back"
-                className="w-full py-2.5 rounded-lg"
-                onClick={() => {
-                  setStep('email');
-                  setErrorMessage(null);
-                  setInfoMessage(null);
-                }}
-              >
-                Use Different Email
-              </Button>
+              <div className="grid grid-cols-2 gap-2.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  icon="forward_to_inbox"
+                  disabled={isRequesting}
+                  className="w-full py-2.5 rounded-lg"
+                  onClick={() => void handleResendOtp()}
+                >
+                  {isRequesting ? 'Sending...' : 'Resend OTP'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  icon="arrow_back"
+                  className="w-full py-2.5 rounded-lg"
+                  onClick={() => {
+                    setStep('email');
+                    setErrorMessage(null);
+                    setInfoMessage(null);
+                  }}
+                >
+                  Change Email
+                </Button>
+              </div>
             )}
           </div>
         </form>

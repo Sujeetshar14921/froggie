@@ -11,6 +11,13 @@ import {
 } from '../store/api/authApi';
 import { setAuthenticatedSession } from '../store/slices/authSlice';
 import { showToast } from '../store/slices/editorUiSlice';
+import type { AuthLoginResponse } from '../types/auth';
+
+const inflightConfirmCallbacks = new Map<
+  string,
+  Promise<{ verified: boolean; email: string; message: string }>
+>();
+const inflightOAuthCallbacks = new Map<string, Promise<AuthLoginResponse>>();
 
 function sanitizeNextPath(raw: string | null): string {
   if (!raw || !raw.startsWith('/') || raw.startsWith('//')) {
@@ -52,17 +59,27 @@ export function AuthCallbackPage() {
 
       const flowType = hashParams.get('type') || searchParams.get('type');
       if (flowType === 'recovery') {
-        navigate(`/forgot-password${window.location.hash}`, { replace: true });
+        navigate(`/forgot-password${window.location.search}${window.location.hash}`, {
+          replace: true,
+        });
         return;
       }
 
       const accessToken = hashParams.get('access_token') || undefined;
       const refreshToken = hashParams.get('refresh_token') || undefined;
       const expiresAtRaw = hashParams.get('expires_at');
-      const expiresAt = expiresAtRaw ? Number(expiresAtRaw) : undefined;
+      const expiresInRaw = hashParams.get('expires_in');
+      const parsedExpiresAt = expiresAtRaw ? Number(expiresAtRaw) : NaN;
+      const parsedExpiresIn = expiresInRaw ? Number(expiresInRaw) : NaN;
+      const expiresAt = Number.isFinite(parsedExpiresAt)
+        ? parsedExpiresAt
+        : Number.isFinite(parsedExpiresIn)
+          ? Math.floor(Date.now() / 1000) + parsedExpiresIn
+          : undefined;
       const code = searchParams.get('code') || undefined;
       const tokenHash =
         searchParams.get('token_hash') || hashParams.get('token_hash') || undefined;
+      const callbackKey = `${window.location.pathname}${window.location.search}${window.location.hash}`;
 
       // Branch 1: Email Signup Confirmation Link clicked from user's Gmail/inbox
       if (
@@ -79,12 +96,28 @@ export function AuthCallbackPage() {
           return;
         }
         try {
-          const confirmed = await confirmSignupEmail({
-            tokenHash,
-            accessToken,
-            code,
-            type: flowType ?? 'signup',
-          }).unwrap();
+          const dedupeKey = `confirm:${callbackKey}`;
+          let pendingConfirm = inflightConfirmCallbacks.get(dedupeKey);
+          if (!pendingConfirm) {
+            pendingConfirm = confirmSignupEmail({
+              tokenHash,
+              accessToken,
+              code,
+              type: flowType ?? 'signup',
+            })
+              .unwrap()
+              .then((res) => {
+                window.setTimeout(() => inflightConfirmCallbacks.delete(dedupeKey), 10_000);
+                return res;
+              })
+              .catch((err) => {
+                inflightConfirmCallbacks.delete(dedupeKey);
+                throw err;
+              });
+            inflightConfirmCallbacks.set(dedupeKey, pendingConfirm);
+          }
+
+          const confirmed = await pendingConfirm;
           if (!active) return;
 
           dispatch(
@@ -118,13 +151,28 @@ export function AuthCallbackPage() {
       }
 
       try {
-        const res = await exchangeOAuth({
-          accessToken,
-          refreshToken,
-          expiresAt,
-          code,
-        }).unwrap();
+        const dedupeKey = `oauth:${callbackKey}`;
+        let pendingExchange = inflightOAuthCallbacks.get(dedupeKey);
+        if (!pendingExchange) {
+          pendingExchange = exchangeOAuth({
+            accessToken,
+            refreshToken,
+            expiresAt,
+            code,
+          })
+            .unwrap()
+            .then((res) => {
+              window.setTimeout(() => inflightOAuthCallbacks.delete(dedupeKey), 10_000);
+              return res;
+            })
+            .catch((err) => {
+              inflightOAuthCallbacks.delete(dedupeKey);
+              throw err;
+            });
+          inflightOAuthCallbacks.set(dedupeKey, pendingExchange);
+        }
 
+        const res = await pendingExchange;
         if (!active) return;
 
         dispatch(
