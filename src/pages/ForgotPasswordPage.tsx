@@ -12,12 +12,7 @@ import {
 } from '../store/api/authApi';
 import { setPendingResetEmail } from '../store/slices/authSlice';
 import { showToast } from '../store/slices/editorUiSlice';
-import type { ForgotPasswordEmailValues } from '../types/auth';
-
-interface ChangePasswordFormValues {
-  newPassword: string;
-  confirmPassword: string;
-}
+import type { ForgotPasswordEmailValues, ResetPasswordValues } from '../types/auth';
 
 export function ForgotPasswordPage() {
   const dispatch = useAppDispatch();
@@ -39,7 +34,7 @@ export function ForgotPasswordPage() {
     defaultValues: { email: pendingEmail ?? '' },
   });
 
-  const resetForm = useForm<ChangePasswordFormValues>({
+  const resetForm = useForm<ResetPasswordValues>({
     defaultValues: { newPassword: '', confirmPassword: '' },
   });
 
@@ -114,7 +109,7 @@ export function ForgotPasswordPage() {
     }
   };
 
-  const handleConfirmReset = async (values: ChangePasswordFormValues) => {
+  const handleConfirmReset = async (values: ResetPasswordValues) => {
     if (!recoveryAccessToken && !recoveryTokenHash) {
       setErrorMessage('Reset link is missing or expired. Request a new password reset link.');
       return;

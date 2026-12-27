@@ -63,7 +63,6 @@ export interface ForgotPasswordEmailValues {
 }
 
 export interface ResetPasswordValues {
-  code: string;
   newPassword: string;
   confirmPassword: string;
 }

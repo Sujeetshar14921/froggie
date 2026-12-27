@@ -170,7 +170,7 @@ export const authApi = resumeApi.injectEndpoints({
 
     confirmPasswordReset: builder.mutation<
       { email: string; message: string },
-      { accessToken?: string; tokenHash?: string; email?: string; code?: string; newPassword: string }
+      { accessToken?: string; tokenHash?: string; newPassword: string }
     >({
       async queryFn(body) {
         try {
