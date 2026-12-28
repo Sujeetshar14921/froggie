@@ -10,12 +10,14 @@ import {
   DEFAULT_ENTRY_FILE,
   getEntryFileBasename,
   inferDocumentKind,
+  insertInputIntoMain,
   isProjectImageFile,
   normalizeProjectPath,
   resolveAvatarPhotoUrl,
   resolveDocumentKindFromEntryFile,
   resolveProjectSource,
   RESUME_ENTRY_FILE,
+  splitMonolithicLatexIntoProject,
 } from '../utils/latexProject';
 import { apiFetchJson } from './apiClient';
 
@@ -92,6 +94,94 @@ function buildFilesFromServerTemplate(tpl: ServerTemplateItem): {
   };
 }
 
+function escapeTexHeaderText(raw: string): string {
+  return raw
+    .replace(/\\/g, '\\textbackslash{}')
+    .replace(/([&%$#_{}])/g, '\\$1')
+    .replace(/~/g, '\\textasciitilde{}')
+    .replace(/\^/g, '\\textasciicircum{}');
+}
+
+function buildUserContactLatex(doc: ResumeDocument, lineBreakSeparated = false): string {
+  const { personal, links } = doc.data;
+  const parts: string[] = [];
+
+  if (personal.email?.trim()) {
+    const e = personal.email.trim();
+    parts.push(`\\href{mailto:${e}}{${escapeTexHeaderText(e)}}`);
+  }
+  if (personal.phone?.trim()) {
+    parts.push(escapeTexHeaderText(personal.phone.trim()));
+  }
+  if (personal.location?.trim()) {
+    parts.push(escapeTexHeaderText(personal.location.trim()));
+  }
+  for (const link of links) {
+    if (!link.label?.trim() && !link.url?.trim()) continue;
+    const label = escapeTexHeaderText((link.label || link.url).trim());
+    const url = link.url?.trim();
+    if (url && /^https?:\/\//i.test(url)) {
+      parts.push(`\\href{${url}}{${label}}`);
+    } else if (url) {
+      parts.push(`\\href{https://${url.replace(/^\/+/, '')}}{${label}}`);
+    } else {
+      parts.push(label);
+    }
+  }
+
+  if (parts.length === 0) {
+    return '\\href{mailto:you@example.com}{you@example.com}';
+  }
+
+  return lineBreakSeparated ? parts.join(' \\\\\n') : parts.join(' \\textbar{} ');
+}
+
+/**
+ * Replaces the template's placeholder personal header block (`Your Name`, placeholder role, contact line)
+ * inside `resume.tex` / `cover-letter.tex` with the user's real parsed details while keeping the
+ * genuine LaTeX layout, colors, two-column `paracol` structure, and `\FroggieAvatar` intact.
+ */
+function applyUserHeaderToTemplateEntry(
+  templateEntryContent: string,
+  userDoc: ResumeDocument,
+): string {
+  const fullName = escapeTexHeaderText(userDoc.data.personal.fullName?.trim() || 'Your Name');
+  const headline = escapeTexHeaderText(userDoc.data.personal.headline?.trim() || '');
+  const isTwoColSidebar = /\\begin\{paracol\}/.test(templateEntryContent);
+  const contactLatex = buildUserContactLatex(userDoc, isTwoColSidebar);
+
+  const headerStartMarker = '% === FROGGIE_HEADER_START ===';
+  const headerEndMarker = '% === FROGGIE_HEADER_END ===';
+  const startIdx = templateEntryContent.indexOf(headerStartMarker);
+  const endIdx = templateEntryContent.indexOf(headerEndMarker);
+
+  if (startIdx >= 0 && endIdx > startIdx) {
+    const before = templateEntryContent.slice(0, startIdx);
+    let block = templateEntryContent.slice(startIdx, endIdx);
+    const after = templateEntryContent.slice(endIdx);
+
+    block = block.replace(/Your Name/g, fullName);
+
+    // Replace seed headline text if user provided one
+    if (headline) {
+      block = block.replace(
+        /(\{\\small(?:\\color\{[^}]+\})?\s+)([^}\n]+)(\})/,
+        `$1${headline}$3`,
+      );
+    }
+
+    // Replace the placeholder contact line(s) right before FROGGIE_HEADER_END
+    block = block.replace(
+      /\\href\{mailto:you@example\.com\}\{you@example\.com\}[\s\S]*?(?=\n?$)/,
+      contactLatex,
+    );
+
+    return `${before}${block}${after}`;
+  }
+
+  return templateEntryContent.replace(/Your Name/g, fullName);
+}
+
 function hasEditedUserContent(doc: ResumeDocument): boolean {
   if (doc.data.personal.photoUrl?.trim()) return true;
   if (doc.data.personal.phone?.trim() || doc.data.personal.location?.trim()) return true;
@@ -147,13 +237,66 @@ function hasNonStarterProjectFiles(doc: ResumeDocument): boolean {
   }
 
   const combined = nonEmpty.map((f) => f.content ?? '').join('\n');
-  // Detect untouched Froggie blank starter boilerplate so fresh projects still adopt template seed text cleanly
   const isUntouchedBlankStarter =
     combined.includes('University / Institute') &&
     combined.includes('Job Title / Role') &&
     combined.includes('Project Name');
 
   return !isUntouchedBlankStarter;
+}
+
+function ensureUserContentSectionFiles(
+  baseDoc: ResumeDocument,
+  baseEntry: string,
+): { files: ProjectFile[]; folders: string[]; parsedDoc: ResumeDocument } {
+  const rawFiles =
+    baseDoc.files && baseDoc.files.length > 0
+      ? baseDoc.files
+      : buildProjectFilesFromResume(baseDoc).files;
+  const resolvedSource = resolveProjectSource(rawFiles, baseEntry);
+  const parsedDoc = parseLatexToResumeDocument(resolvedSource, baseDoc);
+
+  const nonEntryTexFiles = rawFiles.filter(
+    (f) =>
+      !isProjectImageFile(f) &&
+      normalizeProjectPath(f.path).toLowerCase() !== normalizeProjectPath(baseEntry).toLowerCase(),
+  );
+
+  if (nonEntryTexFiles.length > 0) {
+    return {
+      files: rawFiles.map((f) => ({ path: normalizeProjectPath(f.path), content: f.content })),
+      folders: baseDoc.folders ?? ['sections'],
+      parsedDoc,
+    };
+  }
+
+  // If user uploaded or pasted a monolithic single-file .tex, split sections out cleanly so template swap preserves all body sections
+  const entryContent =
+    rawFiles.find(
+      (f) => normalizeProjectPath(f.path).toLowerCase() === normalizeProjectPath(baseEntry).toLowerCase(),
+    )?.content ?? resolvedSource;
+  const split = splitMonolithicLatexIntoProject(entryContent, baseEntry);
+  if (split.files.some((f) => normalizeProjectPath(f.path) !== normalizeProjectPath(baseEntry))) {
+    return {
+      files: [
+        ...split.files,
+        ...rawFiles.filter((f) => isProjectImageFile(f)),
+      ],
+      folders: split.folders,
+      parsedDoc,
+    };
+  }
+
+  // Fallback for cover letters / single-section documents: build section files from parsed structured data
+  const rebuilt = buildProjectFilesFromResume({ ...parsedDoc, entryFile: baseEntry });
+  return {
+    files: [
+      ...rebuilt.files,
+      ...rawFiles.filter((f) => isProjectImageFile(f)),
+    ],
+    folders: rebuilt.folders,
+    parsedDoc,
+  };
 }
 
 export function applyServerTemplateToDocument(
@@ -192,13 +335,9 @@ export function applyServerTemplateToDocument(
 
   if (enforceSameKind && isStrictKindMismatch) {
     if (baseKind === 'resume') {
-      throw new Error(
-        'Resume project par sirf Resume template apply ho sakta hai.',
-      );
+      throw new Error('Resume project par sirf Resume template apply ho sakta hai.');
     }
-    throw new Error(
-      'Cover Letter project par sirf Cover Letter template apply ho sakta hai.',
-    );
+    throw new Error('Cover Letter project par sirf Cover Letter template apply ho sakta hai.');
   }
 
   const finalKind =
@@ -207,54 +346,121 @@ export function applyServerTemplateToDocument(
   const hasExistingContent =
     hasNonStarterProjectFiles(baseDoc) || hasEditedUserContent(baseDoc);
 
-  if (shouldPreserve && hasExistingContent) {
-    const existingFiles =
-      baseDoc.files && baseDoc.files.length > 0
-        ? baseDoc.files
-        : buildProjectFilesFromResume({ ...baseDoc, template: tpl.id }).files;
-    const entryPath = baseEntry;
-    const updatedFiles = existingFiles.map((f) => {
-      if (normalizeProjectPath(f.path) !== entryPath) return f;
-      if (/^% Template:.*$/m.test(f.content)) {
-        return {
-          ...f,
-          content: f.content.replace(/^% Template:.*$/m, `% Template: ${tpl.name}`),
-        };
-      }
-      return {
-        ...f,
-        content: `% Template: ${tpl.name}\n${f.content}`,
-      };
-    });
+  const tplBundle = buildFilesFromServerTemplate({ ...tpl, entryFile: tplEntry });
 
-    const resolvedSource = resolveProjectSource(updatedFiles, entryPath);
-    const syncedDoc =
-      finalKind === 'resume'
-        ? parseLatexToResumeDocument(resolvedSource, baseDoc)
-        : structuredClone(baseDoc);
+  if (shouldPreserve && hasExistingContent) {
+    const {
+      files: userProjectFiles,
+      folders: userFolders,
+      parsedDoc,
+    } = ensureUserContentSectionFiles(baseDoc, baseEntry);
+
+    const userImageFiles = userProjectFiles.filter((f) => isProjectImageFile(f));
+    const userSectionTexFiles = userProjectFiles.filter(
+      (f) =>
+        !isProjectImageFile(f) &&
+        normalizeProjectPath(f.path).toLowerCase() !== normalizeProjectPath(baseEntry).toLowerCase() &&
+        !/\.(cls|sty|def|cfg|lco)$/i.test(f.path),
+    );
+
+    const tplEntryRaw =
+      tplBundle.files.find(
+        (f) => normalizeProjectPath(f.path).toLowerCase() === tplEntry.toLowerCase(),
+      )?.content ??
+      tpl.texSource ??
+      '';
+    const tplStyleFiles = tplBundle.files.filter((f) =>
+      /\.(cls|sty|def|cfg|lco)$/i.test(f.path),
+    );
+
+    // Build personalized entry `.tex` adopting the chosen template's real LaTeX preamble/columns/colors
+    let personalizedEntry = applyUserHeaderToTemplateEntry(tplEntryRaw, parsedDoc);
+
+    // Map user's section files against template \input{...} directives cleanly
+    const finalTexFiles: ProjectFile[] = [];
+    const seenPaths = new Set<string>([baseEntry.toLowerCase()]);
+
+    for (const sf of userSectionTexFiles) {
+      const cleanPath = normalizeProjectPath(sf.path);
+      if (seenPaths.has(cleanPath.toLowerCase())) continue;
+      seenPaths.add(cleanPath.toLowerCase());
+      finalTexFiles.push({ path: cleanPath, content: sf.content });
+    }
+
+    // Add any missing sections required by template (like publications/certifications) only if user has none
+    const tplExtraInputs: string[] = [];
+    const inputRegex = /\\(?:input|include)\{([^}]+)\}/g;
+    let match: RegExpExecArray | null;
+    while ((match = inputRegex.exec(personalizedEntry)) !== null) {
+      const target = normalizeProjectPath(match[1]);
+      const withExt = target.endsWith('.tex') ? target : `${target}.tex`;
+      if (!seenPaths.has(withExt.toLowerCase())) {
+        tplExtraInputs.push(withExt);
+      }
+    }
+
+    // Drop broken template \input{...} lines when user doesn't have that optional section file
+    for (const missingPath of tplExtraInputs) {
+      const bare = missingPath.replace(/\.tex$/i, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      personalizedEntry = personalizedEntry.replace(
+        new RegExp(`^\\s*\\\\(?:input|include)\\{${bare}(?:\\.tex)?\\}\\s*\\n?`, 'gm'),
+        '',
+      );
+    }
+
+    // Append user's own sections that weren't referenced yet inside the template entry
+    for (const sf of finalTexFiles) {
+      if (!/\.tex$/i.test(sf.path)) continue;
+      const bare = sf.path.replace(/\.tex$/i, '');
+      const hasRef = new RegExp(`\\\\(?:input|include)\\{${bare.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?:\\.tex)?\\}`).test(
+        personalizedEntry,
+      );
+      if (!hasRef) {
+        if (personalizedEntry.includes('\\end{paracol}')) {
+          personalizedEntry = personalizedEntry.replace(
+            '\\end{paracol}',
+            `\\input{${bare}}\n\\end{paracol}`,
+          );
+        } else {
+          personalizedEntry = insertInputIntoMain(personalizedEntry, sf.path);
+        }
+      }
+    }
+
+    const updatedFiles: ProjectFile[] = [
+      { path: baseEntry, content: personalizedEntry },
+      ...finalTexFiles,
+      ...tplStyleFiles.filter((f) => !seenPaths.has(normalizeProjectPath(f.path).toLowerCase())),
+      ...userImageFiles,
+    ];
+
+    const folderSet = new Set<string>([...userFolders, ...tplBundle.folders, 'sections']);
+    for (const img of userImageFiles) {
+      const slash = img.path.lastIndexOf('/');
+      if (slash > 0) folderSet.add(img.path.slice(0, slash));
+    }
 
     return {
-      ...syncedDoc,
+      ...parsedDoc,
       id: baseDoc.id,
       title: newTitle?.trim() || baseDoc.title,
       documentKind: finalKind,
       template: tpl.id,
-      entryFile: entryPath,
-      folders: baseDoc.folders && baseDoc.folders.length > 0 ? baseDoc.folders : ['sections'],
+      entryFile: baseEntry,
+      folders: Array.from(folderSet),
       files: updatedFiles,
       updatedAt: new Date().toISOString(),
     };
   }
 
-  const { entryFile, folders, files } = buildFilesFromServerTemplate({
-    ...tpl,
-    entryFile: tplEntry,
-  });
+  const { entryFile, folders, files } = tplBundle;
   const preservedImages = (baseDoc.files ?? []).filter(
     (f) =>
       isProjectImageFile(f) &&
       !files.some(
-        (tf) => normalizeProjectPath(tf.path).toLowerCase() === normalizeProjectPath(f.path).toLowerCase(),
+        (tf) =>
+          normalizeProjectPath(tf.path).toLowerCase() ===
+          normalizeProjectPath(f.path).toLowerCase(),
       ),
   );
   const mergedFiles = [...files, ...preservedImages];

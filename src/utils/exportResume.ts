@@ -1,5 +1,6 @@
+import { runLatexCompilation } from '../services/resumeStorageService';
 import type { ExportFormat, ResumeDocument, SectionId } from '../types/resume';
-import { buildLatexFaithfulPdf, buildTemplateMatchedPdf } from './pdfRenderer';
+import { DEFAULT_ENTRY_FILE, resolveProjectSource } from './latexProject';
 import {
   extractCustomItemId,
   getSectionDisplayLabel,
@@ -308,7 +309,6 @@ export async function performResumeExport(
   format: ExportFormat,
   doc: ResumeDocument,
   latexSource: string,
-  previewStyleMode: 'latex' | 'template' = 'template',
 ): Promise<string> {
   const baseName = sanitizeFilename(doc.title);
 
@@ -331,10 +331,20 @@ export async function performResumeExport(
   }
 
   const filename = `${baseName}.pdf`;
-  const pdfBlob =
-    previewStyleMode === 'latex'
-      ? await buildLatexFaithfulPdf(latexSource, doc.files, doc.data.personal.photoUrl)
-      : await buildTemplateMatchedPdf(doc);
-  triggerBlobDownload(pdfBlob, filename);
+  const entryFile = doc.entryFile || DEFAULT_ENTRY_FILE;
+  const effectiveSource =
+    doc.files && doc.files.length > 0 ? resolveProjectSource(doc.files, entryFile) : latexSource;
+
+  const compiled = await runLatexCompilation(effectiveSource, entryFile, doc.files, true);
+  if (!compiled.success || !compiled.pdfBase64) {
+    throw new Error(compiled.diagnostic?.title || 'LaTeX compilation failed; fix errors before exporting PDF.');
+  }
+
+  const binary = atob(compiled.pdfBase64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  triggerBlobDownload(new Blob([bytes], { type: 'application/pdf' }), filename);
   return filename;
 }

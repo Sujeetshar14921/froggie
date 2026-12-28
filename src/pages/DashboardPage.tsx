@@ -26,7 +26,6 @@ import { setIsEditingInputs, setSelectedResumeId } from '../store/slices/atsSlic
 import { resetFileTabs, setFolderExpanded, showToast } from '../store/slices/editorUiSlice';
 import {
   loadImportedZipProject,
-  shouldDefaultToLatexMode,
 } from '../store/slices/resumeHistorySlice';
 import type { ResumeDocument } from '../types/resume';
 import { generateLatexFromResume } from '../utils/latexGenerator';
@@ -155,7 +154,7 @@ export function DashboardPage() {
       }).unwrap();
       dispatch(showToast({ message: `Created custom LaTeX project "${created.title}"`, variant: 'success' }));
       navigate(
-        `/resume?id=${encodeURIComponent(created.id)}&file=${encodeURIComponent(created.entryFile || DEFAULT_ENTRY_FILE)}&preview=latex`,
+        `/resume?id=${encodeURIComponent(created.id)}&file=${encodeURIComponent(created.entryFile || DEFAULT_ENTRY_FILE)}`,
       );
     } catch {
       dispatch(showToast({ message: 'Unable to create custom LaTeX resume.', variant: 'error' }));
@@ -175,7 +174,7 @@ export function DashboardPage() {
       }).unwrap();
       dispatch(showToast({ message: `Created custom cover letter "${created.title}"`, variant: 'success' }));
       navigate(
-        `/resume?id=${encodeURIComponent(created.id)}&file=${encodeURIComponent(created.entryFile || 'cover-letter.tex')}&preview=latex`,
+        `/resume?id=${encodeURIComponent(created.id)}&file=${encodeURIComponent(created.entryFile || 'cover-letter.tex')}`,
       );
     } catch {
       dispatch(showToast({ message: 'Unable to create custom cover letter.', variant: 'error' }));
@@ -204,7 +203,7 @@ export function DashboardPage() {
         }),
       );
       navigate(
-        `/resume?id=${encodeURIComponent(imported.id)}&file=${encodeURIComponent(entryFile)}&preview=latex`,
+        `/resume?id=${encodeURIComponent(imported.id)}&file=${encodeURIComponent(entryFile)}`,
       );
     } catch (err) {
       const msg =
@@ -252,10 +251,6 @@ export function DashboardPage() {
         format: 'PDF',
         doc,
         latexSource: latex,
-        previewStyleMode:
-          shouldDefaultToLatexMode(doc) || !doc.template || doc.template === 'classic'
-            ? 'latex'
-            : 'template',
       }).unwrap();
       dispatch(showToast({ message: `Downloaded ${res.filename}`, variant: 'success' }));
     } catch {

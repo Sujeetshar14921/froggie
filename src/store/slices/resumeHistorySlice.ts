@@ -13,6 +13,7 @@ import type {
   TemplateId,
 } from '../../types/resume';
 import { applyServerTemplateToDocument } from '../../services/templateService';
+import { fnv1aHash } from '../../utils/cacheManager';
 import { parseLatexToResumeDocument, validateLatexSource } from '../../utils/latexGenerator';
 import {
   buildBlankCustomCoverLetterLatex,
@@ -30,7 +31,6 @@ import {
   isProjectImageFile,
   normalizeProjectPath,
   removeInputFromMain,
-  resolveDocumentKindFromEntryFile,
   resolveProjectSource,
   splitMonolithicLatexIntoProject,
   updateIncludeGraphicsInLatex,
@@ -41,8 +41,6 @@ const MAX_HISTORY_LENGTH = 40;
 let lastCodeEditAt = 0;
 let lastCodeEditPath = '';
 
-export type PreviewStyleMode = 'latex' | 'template';
-
 export interface ResumeHistoryState {
   past: ResumeDocument[];
   present: ResumeDocument;
@@ -50,37 +48,22 @@ export interface ResumeHistoryState {
   latexSource: string;
   compiledLatexSource: string;
   compiledFiles: ProjectFile[];
+  compiledPdfBase64: string | null;
+  compiledPdfDigest: string;
+  needsAutoCompile: boolean;
+  compileEngine: string | null;
+  compileLog: string;
   lastCompiledAt: string | null;
-  previewStyleMode: PreviewStyleMode;
   latexDiagnostic: LatexDiagnostic | null;
   lastCompileDurationMs: number;
 }
 
-export function shouldDefaultToLatexMode(
-  doc: Pick<ResumeDocument, 'template' | 'entryFile' | 'files'>,
-): boolean {
-  if (
-    doc.template === 'custom-latex' ||
-    doc.template === 'custom-cover-letter' ||
-    doc.template === 'overleaf-import'
-  ) {
-    return true;
-  }
-  const kind = resolveDocumentKindFromEntryFile(doc.entryFile);
-  if (kind !== 'resume' && kind !== 'cover-letter') return true;
-  const files = doc.files ?? [];
-  if (files.some((f) => /\.(cls|sty|def|lco)$/i.test(f.path))) return true;
-  const entry = files.find((f) => f.path === (doc.entryFile || DEFAULT_ENTRY_FILE)) ?? files[0];
-  if (
-    entry &&
-    !/^% Template:/m.test(entry.content) &&
-    /\\begin\{(?:tabular\*?|tabularx|longtable|paracol|multicols|tcolorbox)\}|\\includegraphics|\\(?:newcommand|renewcommand|def)\b/.test(
-      entry.content,
-    )
-  ) {
-    return true;
-  }
-  return false;
+export function computeProjectFilesDigest(files: ProjectFile[], entryFile: string): string {
+  const parts = [...files]
+    .map((f) => `${normalizeProjectPath(f.path)}:${f.content.length}:${fnv1aHash(f.content)}`)
+    .sort()
+    .join('|');
+  return fnv1aHash(`${normalizeProjectPath(entryFile)}\n${parts}`);
 }
 
 function getEntryFilePath(doc: Pick<ResumeDocument, 'entryFile'>): string {
@@ -105,6 +88,7 @@ function compileProjectSnapshot(
   state: ResumeHistoryState,
   candidateDoc: ResumeDocument,
   syncParsedData = true,
+  triggerCompile = true,
 ): void {
   const entryFile = getEntryFilePath(candidateDoc);
   const derivedKind = resolveResumeDocumentKind(candidateDoc);
@@ -118,6 +102,7 @@ function compileProjectSnapshot(
   state.latexSource = merged;
   state.compiledFiles = filesSnapshot;
   state.lastCompiledAt = new Date().toISOString();
+  state.needsAutoCompile = triggerCompile;
   const diag = validateLatexSource(merged);
   state.latexDiagnostic = diag;
   if (!diag) {
@@ -158,8 +143,12 @@ const initialState: ResumeHistoryState = {
   latexSource: initialResolvedLatex,
   compiledLatexSource: initialResolvedLatex,
   compiledFiles: JSON.parse(JSON.stringify(initialPresent.files ?? [])) as ProjectFile[],
+  compiledPdfBase64: null,
+  compiledPdfDigest: '',
+  needsAutoCompile: true,
+  compileEngine: null,
+  compileLog: '',
   lastCompiledAt: new Date().toISOString(),
-  previewStyleMode: 'template',
   latexDiagnostic: null,
   lastCompileDurationMs: 400,
 };
@@ -170,10 +159,16 @@ const resumeHistorySlice = createSlice({
   reducers: {
     hydrateResume(state, action: PayloadAction<ResumeDocument>) {
       const hydrated = ensureDocFiles(action.payload);
+      const changedDoc = state.present.id !== hydrated.id;
       state.past = [];
       state.future = [];
-      state.previewStyleMode = shouldDefaultToLatexMode(hydrated) ? 'latex' : 'template';
-      compileProjectSnapshot(state, hydrated, true);
+      if (changedDoc) {
+        state.compiledPdfBase64 = null;
+        state.compiledPdfDigest = '';
+        state.compileEngine = null;
+        state.compileLog = '';
+      }
+      compileProjectSnapshot(state, hydrated, true, true);
     },
 
     updateFileContent(state, action: PayloadAction<{ path: string; content: string }>) {
@@ -460,17 +455,12 @@ const resumeHistorySlice = createSlice({
       const split = splitMonolithicLatexIntoProject(entryFile.content, entryPath);
       if (split.files.length <= 1) return;
 
-      state.previewStyleMode = 'latex';
       pushSnapshot(state, {
         ...curDoc,
         files: split.files,
         folders: Array.from(new Set([...(curDoc.folders ?? []), ...split.folders])),
         updatedAt: new Date().toISOString(),
       });
-    },
-
-    setPreviewStyleMode(state, action: PayloadAction<PreviewStyleMode>) {
-      state.previewStyleMode = action.payload;
     },
 
     updateResumeTitle(state, action: PayloadAction<string>) {
@@ -513,18 +503,16 @@ const resumeHistorySlice = createSlice({
         }
         return f;
       });
-      state.previewStyleMode = 'template';
-      pushSnapshot(
-        state,
-        {
-          ...curDoc,
-          documentKind: curKind === 'resume' || curKind === 'cover-letter' ? curKind : tplKind,
-          template: action.payload,
-          files,
-          updatedAt: new Date().toISOString(),
-        },
-        true,
-      );
+      state.past = [...state.past.slice(-(MAX_HISTORY_LENGTH - 1)), curDoc];
+      state.future = [];
+      const updated = {
+        ...curDoc,
+        documentKind: curKind === 'resume' || curKind === 'cover-letter' ? curKind : tplKind,
+        template: action.payload,
+        files,
+        updatedAt: new Date().toISOString(),
+      };
+      compileProjectSnapshot(state, updated, true, true);
     },
 
     updatePhotoUrl(state, action: PayloadAction<string>) {
@@ -627,8 +615,6 @@ const resumeHistorySlice = createSlice({
             },
           },
         };
-        state.previewStyleMode =
-          state.present.template === 'custom-cover-letter' ? 'latex' : 'template';
         pushSnapshot(state, freshCover, false);
         return;
       }
@@ -662,7 +648,6 @@ const resumeHistorySlice = createSlice({
             },
           },
         };
-        state.previewStyleMode = 'latex';
         pushSnapshot(state, freshCustom, false);
         return;
       }
@@ -673,7 +658,6 @@ const resumeHistorySlice = createSlice({
       fresh.documentKind = 'resume';
       fresh.template = state.present.template;
       fresh.data.personal.photoUrl = state.present.data.personal.photoUrl;
-      state.previewStyleMode = shouldDefaultToLatexMode(fresh) ? 'latex' : 'template';
       pushSnapshot(state, fresh, false);
     },
 
@@ -709,7 +693,6 @@ const resumeHistorySlice = createSlice({
         },
         updatedAt: new Date().toISOString(),
       };
-      state.previewStyleMode = 'latex';
       pushSnapshot(state, blankDoc, true);
     },
 
@@ -764,6 +747,10 @@ const resumeHistorySlice = createSlice({
         diagnostic: LatexDiagnostic | null;
         durationMs: number;
         compiledAt?: string;
+        pdfBase64?: string | null;
+        engine?: string;
+        log?: string;
+        filesSnapshot?: ProjectFile[];
       }>,
     ) {
       const curDoc = JSON.parse(JSON.stringify(current(state.present))) as ResumeDocument;
@@ -772,19 +759,26 @@ const resumeHistorySlice = createSlice({
       curDoc.entryFile = entryFile;
       curDoc.documentKind = derivedKind;
 
-      const filesSnapshot = JSON.parse(JSON.stringify(curDoc.files ?? [])) as ProjectFile[];
+      const filesSnapshot = JSON.parse(
+        JSON.stringify(action.payload.filesSnapshot ?? curDoc.files ?? []),
+      ) as ProjectFile[];
       const merged = resolveProjectSource(filesSnapshot, entryFile);
-      const localDiag = validateLatexSource(merged);
-      const effectiveDiag = action.payload.diagnostic ?? localDiag;
+      const effectiveDiag = action.payload.diagnostic;
 
-      state.latexSource = merged;
       state.compiledFiles = filesSnapshot;
+      state.compiledLatexSource = merged;
       state.lastCompileDurationMs = action.payload.durationMs;
       state.lastCompiledAt = action.payload.compiledAt ?? new Date().toISOString();
       state.latexDiagnostic = effectiveDiag;
+      state.compileEngine = action.payload.engine ?? state.compileEngine;
+      state.compileLog = action.payload.log ?? '';
+      state.needsAutoCompile = false;
 
       if (!effectiveDiag) {
-        state.compiledLatexSource = merged;
+        if (action.payload.pdfBase64) {
+          state.compiledPdfBase64 = action.payload.pdfBase64;
+          state.compiledPdfDigest = computeProjectFilesDigest(filesSnapshot, entryFile);
+        }
         const parsed = parseLatexToResumeDocument(merged, curDoc);
         parsed.files = curDoc.files;
         parsed.folders = curDoc.folders;
@@ -809,16 +803,16 @@ const resumeHistorySlice = createSlice({
       }
       state.past = [...state.past.slice(-(MAX_HISTORY_LENGTH - 1)), curDoc];
       state.future = [];
-      state.previewStyleMode = 'template';
       const updated = applyServerTemplateToDocument(curDoc, action.payload);
-      compileProjectSnapshot(state, updated, true);
+      compileProjectSnapshot(state, updated, true, true);
     },
 
     loadFreshTemplateProject(state, action: PayloadAction<ServerTemplateItem>) {
       const curDoc = JSON.parse(JSON.stringify(current(state.present))) as ResumeDocument;
       state.past = [...state.past.slice(-(MAX_HISTORY_LENGTH - 1)), curDoc];
       state.future = [];
-      state.previewStyleMode = 'template';
+      state.compiledPdfBase64 = null;
+      state.compiledPdfDigest = '';
       const freshBase = ensureDocFiles(INITIAL_RESUME_DOCUMENT);
       freshBase.id = curDoc.id;
       const updated = applyServerTemplateToDocument(
@@ -828,16 +822,17 @@ const resumeHistorySlice = createSlice({
         action.payload.name.replace(/\s+/g, '_'),
         { preserveExistingContent: false, enforceSameKind: false },
       );
-      compileProjectSnapshot(state, updated, false);
+      compileProjectSnapshot(state, updated, false, true);
     },
 
     loadImportedZipProject(state, action: PayloadAction<ResumeDocument>) {
       const curDoc = JSON.parse(JSON.stringify(current(state.present))) as ResumeDocument;
       state.past = [...state.past.slice(-(MAX_HISTORY_LENGTH - 1)), curDoc];
       state.future = [];
-      state.previewStyleMode = 'latex';
+      state.compiledPdfBase64 = null;
+      state.compiledPdfDigest = '';
       const imported = ensureDocFiles(action.payload);
-      compileProjectSnapshot(state, imported, true);
+      compileProjectSnapshot(state, imported, true, true);
     },
   },
 });
@@ -853,7 +848,6 @@ export const {
   deleteProjectFolder,
   includeFileInEntry,
   splitEntryIntoSectionFiles,
-  setPreviewStyleMode,
   updateResumeTitle,
   updateTemplate,
   applyServerTemplate,

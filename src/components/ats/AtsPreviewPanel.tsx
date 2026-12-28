@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { runLatexCompilation } from '../../services/resumeStorageService';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { setAtsPreviewMode } from '../../store/slices/atsSlice';
 import { showToast } from '../../store/slices/editorUiSlice';
@@ -9,11 +10,71 @@ import type {
 } from '../../types/ats';
 import type { ResumeDocument } from '../../types/resume';
 import { cn } from '../../utils/cn';
+import { generateLatexFromResume } from '../../utils/latexGenerator';
 import { DEFAULT_ENTRY_FILE, resolveProjectSource } from '../../utils/latexProject';
 import { Button } from '../common/Button';
 import { ErrorBoundary } from '../common/ErrorBoundary';
-import { A4PreviewSheet } from '../resume/A4PreviewSheet';
-import { LatexFaithfulSheet } from '../resume/LatexFaithfulSheet';
+import { LatexPdfViewer } from '../resume/LatexPdfViewer';
+
+function AtsVisualPdfPreview({ doc }: { doc: ResumeDocument }) {
+  const [pdfBase64, setPdfBase64] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const compilePreview = async () => {
+      setIsLoading(true);
+      setErrorMsg(null);
+      try {
+        const entryFile = doc.entryFile || DEFAULT_ENTRY_FILE;
+        const source =
+          doc.files && doc.files.length > 0
+            ? resolveProjectSource(doc.files, entryFile)
+            : generateLatexFromResume(doc);
+        const res = await runLatexCompilation(source, entryFile, doc.files, true);
+        if (cancelled) return;
+        if (res.success && res.pdfBase64) {
+          setPdfBase64(res.pdfBase64);
+        } else {
+          setErrorMsg(res.diagnostic?.title ?? 'Unable to compile LaTeX preview PDF.');
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setErrorMsg(err instanceof Error ? err.message : 'Unable to compile PDF preview.');
+        }
+      } finally {
+        if (!cancelled) setIsLoading(false);
+      }
+    };
+
+    void compilePreview();
+    return () => {
+      cancelled = true;
+    };
+  }, [doc]);
+
+  if (isLoading) {
+    return (
+      <div className="w-full py-12 flex flex-col items-center justify-center gap-2 text-light-on-surface-variant dark:text-dark-on-surface-variant">
+        <span className="material-symbols-outlined text-[24px] animate-spin" aria-hidden="true">
+          sync
+        </span>
+        <span className="font-body text-body-sm">Compiling TeX preview...</span>
+      </div>
+    );
+  }
+
+  if (errorMsg) {
+    return (
+      <div className="w-full p-4 text-center font-body text-body-sm text-light-error dark:text-dark-error">
+        {errorMsg}
+      </div>
+    );
+  }
+
+  return <LatexPdfViewer pdfBase64={pdfBase64} zoom={85} />;
+}
 
 interface AtsPreviewPanelProps {
   doc: ResumeDocument;
@@ -212,27 +273,11 @@ export function AtsPreviewPanel({
         </div>
       ) : null}
 
-      {/* Mode 3: Visual A4 Preview (Desktop) */}
+      {/* Mode 3: Visual PDF Preview (Desktop) */}
       {previewMode === 'visual' ? (
         <div className="hidden lg:flex p-4 justify-center max-h-[620px] overflow-auto overscroll-contain">
           <ErrorBoundary title="ATS preview error" resetKeys={[doc.id, doc.updatedAt]}>
-            {(doc.files?.length ?? 0) > 0 ? (
-              <LatexFaithfulSheet
-                latexSource={resolveProjectSource(
-                  doc.files ?? [],
-                  doc.entryFile || DEFAULT_ENTRY_FILE,
-                )}
-                zoom={85}
-              />
-            ) : (
-              <A4PreviewSheet
-                data={doc.data}
-                sectionOrder={doc.sectionOrder}
-                sectionLabels={doc.sectionLabels}
-                template={doc.template}
-                zoom={85}
-              />
-            )}
+            <AtsVisualPdfPreview doc={doc} />
           </ErrorBoundary>
         </div>
       ) : null}

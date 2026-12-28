@@ -11,7 +11,7 @@ import {
   getEntryFileBasename,
   RESUME_ENTRY_FILE,
 } from '../../utils/documentKind';
-import { TemplateLivePreview } from './TemplateLivePreview';
+import { TemplateThumbnail } from './TemplateThumbnail';
 
 export interface TemplatesGalleryProps {
   templates: ServerTemplateItem[];
@@ -55,7 +55,6 @@ export function TemplatesGallery({
   onBackToWorkspace,
 }: TemplatesGalleryProps) {
   const [selectedKind, setSelectedKind] = useState<DocumentKind>(restrictedToKind ?? initialKind);
-  const [failedThumbIds, setFailedThumbIds] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (restrictedToKind) {
@@ -222,7 +221,6 @@ export function TemplatesGallery({
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-8">
         {visibleTemplates.map((tpl) => {
           const isActive = Boolean(activeTemplate && activeTemplate === tpl.id);
-          const showThumb = Boolean(tpl.thumbnailUrl && !failedThumbIds[tpl.id]);
           const fileCount = tpl.files?.length ? tpl.files.length : 1;
           const layout = classifyTemplateLayout(tpl);
           const requiredEntryForCard =
@@ -252,22 +250,7 @@ export function TemplatesGallery({
                     : `Use ${tpl.name} template`
                 }
               >
-                {showThumb ? (
-                  <img
-                    src={tpl.thumbnailUrl}
-                    alt={`${tpl.name} preview`}
-                    loading="lazy"
-                    onError={() =>
-                      setFailedThumbIds((prev) => ({
-                        ...prev,
-                        [tpl.id]: true,
-                      }))
-                    }
-                    className="h-full w-full object-cover object-top"
-                  />
-                ) : (
-                  <TemplateLivePreview tpl={tpl} />
-                )}
+                <TemplateThumbnail tpl={tpl} />
 
                 {isActive ? (
                   <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-light-primary px-2.5 py-0.5 font-label text-[11px] font-medium text-light-on-primary shadow-sm dark:bg-dark-primary dark:text-dark-on-primary">

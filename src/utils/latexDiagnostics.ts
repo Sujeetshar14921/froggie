@@ -302,13 +302,19 @@ export function mergeLatexDiagnosticWithIssues(
   fallbackFilePath: string,
 ): LatexIssueItem[] {
   const merged: LatexIssueItem[] = [...issues];
+  const diagFile = globalDiagnostic?.filePath || fallbackFilePath;
   if (
     globalDiagnostic &&
-    !issues.some((it) => it.line === globalDiagnostic.line || it.title === globalDiagnostic.title)
+    !issues.some(
+      (it) =>
+        (it.line === globalDiagnostic.line &&
+          normalizeProjectPath(it.filePath) === normalizeProjectPath(diagFile)) ||
+        it.title === globalDiagnostic.title,
+    )
   ) {
     merged.unshift({
       id: `compile-diag-${globalDiagnostic.line}`,
-      filePath: fallbackFilePath,
+      filePath: diagFile,
       line: globalDiagnostic.line,
       severity: 'error',
       title: globalDiagnostic.title,

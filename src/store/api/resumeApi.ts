@@ -26,6 +26,7 @@ import type {
 import type {
   ExportFormat,
   LatexCompileResult,
+  ProjectFile,
   ResumeDocument,
   ServerTemplateItem,
   TemplateId,
@@ -39,15 +40,16 @@ export interface ResumeApiError {
 
 export interface CompileLatexArgs {
   source: string;
+  files?: ProjectFile[];
   template: TemplateId;
   entryFile?: string;
+  returnPdf?: boolean;
 }
 
 export interface ExportResumeArgs {
   format: ExportFormat;
   doc: ResumeDocument;
   latexSource: string;
-  previewStyleMode?: 'latex' | 'template';
 }
 
 export interface ExportResumeResult {
@@ -348,9 +350,9 @@ export const resumeApi = createApi({
     }),
 
     compileLatex: builder.query<LatexCompileResult, CompileLatexArgs>({
-      async queryFn({ source, entryFile }) {
+      async queryFn({ source, files, entryFile, returnPdf = true }) {
         try {
-          const compiled = await runLatexCompilation(source, entryFile);
+          const compiled = await runLatexCompilation(source, entryFile, files, returnPdf);
           return { data: compiled };
         } catch (err) {
           return { error: normalizeErr(err, 'LaTeX compilation check failed.') };
@@ -360,9 +362,9 @@ export const resumeApi = createApi({
     }),
 
     exportResume: builder.mutation<ExportResumeResult, ExportResumeArgs>({
-      async queryFn({ format, doc, latexSource, previewStyleMode = 'template' }) {
+      async queryFn({ format, doc, latexSource }) {
         try {
-          const filename = await performResumeExport(format, doc, latexSource, previewStyleMode);
+          const filename = await performResumeExport(format, doc, latexSource);
           return {
             data: {
               filename,

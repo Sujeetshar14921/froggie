@@ -32,7 +32,6 @@ import {
   loadImportedZipProject,
   redo,
   setCompileResult,
-  setPreviewStyleMode,
   undo,
   upsertProjectImages,
 } from '../store/slices/resumeHistorySlice';
@@ -97,7 +96,7 @@ export function ResumeEditorPage() {
   const { activeFilePath, openFilePaths, mobileTab, guestModalOpen, isRefreshingPreview } =
     useAppSelector((state) => state.editorUi);
   const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);
-  const { present, latexSource, compiledLatexSource, previewStyleMode, latexDiagnostic } =
+  const { present, latexSource, compiledLatexSource, needsAutoCompile, latexDiagnostic } =
     useAppSelector((state) => state.resumeHistory);
 
   const requestedResumeId = searchParams.get('id') || present.id || DEFAULT_RESUME_ID;
@@ -159,9 +158,6 @@ export function ResumeEditorPage() {
       hydratedIdRef.current = cachedResume.id;
       lastSyncedDigestRef.current = computeDocSyncDigest(cachedResume);
       dispatch(hydrateResume(cachedResume));
-      if (searchParams.get('preview') === 'latex') {
-        dispatch(setPreviewStyleMode('latex'));
-      }
 
       const urlFile = pendingFileParamRef.current || searchParams.get('file');
       pendingFileParamRef.current = null;
@@ -254,46 +250,73 @@ export function ResumeEditorPage() {
     document.title = 'Resume Builder — Froggie AI Smart Studio';
   }, []);
 
-  const handleCompileLatex = useCallback(async () => {
-    if (isRefreshingPreview) return;
-    dispatch(setRefreshingPreview(true));
-    const startedAt = Date.now();
-    let toastPayload: { message: string; variant: 'success' | 'error' } | null = null;
-    try {
-      const result = await triggerCompile({
-        source: latexSource,
-        template: present.template,
-        entryFile,
-      }).unwrap();
-      dispatch(
-        setCompileResult({
-          diagnostic: result.diagnostic,
-          durationMs: result.durationMs,
-          compiledAt: result.compiledAt,
-        }),
-      );
-      toastPayload = {
-        message: result.success
-          ? `Compiled ${entryFile} in ${(result.durationMs / 1000).toFixed(1)}s`
-          : result.diagnostic?.title ?? 'Compile error',
-        variant: result.success ? 'success' : 'error',
-      };
-    } catch (err) {
-      toastPayload = {
-        message: err instanceof Error ? err.message : 'LaTeX compile failed.',
-        variant: 'error',
-      };
-    } finally {
-      const remaining = MIN_LOADING_DURATION_MS - (Date.now() - startedAt);
-      if (remaining > 0) {
-        await new Promise((resolve) => window.setTimeout(resolve, remaining));
+  const handleCompileLatex = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (isRefreshingPreview) return;
+      const filesSnapshot = JSON.parse(JSON.stringify(projectFiles)) as typeof projectFiles;
+      const sourceSnapshot = latexSource;
+      const entrySnapshot = entryFile;
+      dispatch(setRefreshingPreview(true));
+      const startedAt = Date.now();
+      let toastPayload: { message: string; variant: 'success' | 'error' } | null = null;
+      try {
+        const result = await triggerCompile({
+          source: sourceSnapshot,
+          files: filesSnapshot,
+          template: present.template,
+          entryFile: entrySnapshot,
+          returnPdf: true,
+        }).unwrap();
+        dispatch(
+          setCompileResult({
+            diagnostic: result.diagnostic,
+            durationMs: result.durationMs,
+            compiledAt: result.compiledAt,
+            pdfBase64: result.pdfBase64 ?? null,
+            engine: result.engine,
+            log: result.log,
+            filesSnapshot,
+          }),
+        );
+        if (!options?.silent || !result.success) {
+          toastPayload = {
+            message: result.success
+              ? `Compiled ${entrySnapshot} in ${(result.durationMs / 1000).toFixed(1)}s`
+              : result.diagnostic?.title ?? 'Compile error',
+            variant: result.success ? 'success' : 'error',
+          };
+        }
+      } catch (err) {
+        toastPayload = {
+          message: err instanceof Error ? err.message : 'LaTeX compile failed.',
+          variant: 'error',
+        };
+      } finally {
+        const remaining = options?.silent ? 0 : MIN_LOADING_DURATION_MS - (Date.now() - startedAt);
+        if (remaining > 0) {
+          await new Promise((resolve) => window.setTimeout(resolve, remaining));
+        }
+        dispatch(setRefreshingPreview(false));
+        if (isMountedRef.current && toastPayload) {
+          dispatch(showToast(toastPayload));
+        }
       }
-      dispatch(setRefreshingPreview(false));
-      if (isMountedRef.current && toastPayload) {
-        dispatch(showToast(toastPayload));
-      }
-    }
-  }, [dispatch, entryFile, isRefreshingPreview, latexSource, present.template, triggerCompile]);
+    },
+    [
+      dispatch,
+      entryFile,
+      isRefreshingPreview,
+      latexSource,
+      present.template,
+      projectFiles,
+      triggerCompile,
+    ],
+  );
+
+  useEffect(() => {
+    if (!needsAutoCompile || isLoading || isRefreshingPreview) return;
+    void handleCompileLatex({ silent: true });
+  }, [needsAutoCompile, isLoading, isRefreshingPreview, handleCompileLatex]);
 
   useKeyboardShortcuts({
     isLatexMode: true,
@@ -310,7 +333,6 @@ export function ResumeEditorPage() {
           format,
           doc: baseDoc,
           latexSource,
-          previewStyleMode,
         }).unwrap();
         dispatch(showToast({ message: `Downloaded ${result.filename}`, variant: 'success' }));
       } catch (err) {
@@ -327,7 +349,6 @@ export function ResumeEditorPage() {
       exportResume,
       latexSource,
       present,
-      previewStyleMode,
     ],
   );
 

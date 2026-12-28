@@ -1,12 +1,13 @@
 import { createBlankResumeDocument, DEFAULT_RESUME_ID } from '../constants/initialResume';
 import type {
   LatexCompileResult,
+  ProjectFile,
   ResumeDocument,
   ServerTemplateItem,
   TemplateId,
 } from '../types/resume';
 import { dedupeRequest, fnv1aHash, PersistentCacheStore } from '../utils/cacheManager';
-import { validateLatexSource, parseLatexToResumeDocument } from '../utils/latexGenerator';
+import { parseLatexToResumeDocument } from '../utils/latexGenerator';
 import {
   buildProjectFilesFromResume,
   COVER_LETTER_ENTRY_FILE,
@@ -500,35 +501,48 @@ export async function deleteResumeFromCache(resumeId: string): Promise<string[]>
   return remainingIds;
 }
 
+export function buildLatexCompileCacheKey(
+  source: string,
+  entryFile?: string,
+  files?: ProjectFile[],
+  returnPdf = true,
+): string {
+  const cleanEntry = entryFile || DEFAULT_ENTRY_FILE;
+  const filesDigest = (files ?? [])
+    .map((f) => `${f.path}:${f.content.length}:${fnv1aHash(f.content)}`)
+    .sort()
+    .join('|');
+  return fnv1aHash(`${cleanEntry}\n${returnPdf ? 'pdf' : 'check'}\n${source}\n${filesDigest}`);
+}
+
 export async function runLatexCompilation(
   source: string,
   entryFile?: string,
+  files?: ProjectFile[],
+  returnPdf = true,
 ): Promise<LatexCompileResult> {
   const cleanEntry = entryFile || DEFAULT_ENTRY_FILE;
-  const hashKey = fnv1aHash(`${cleanEntry}\n${source}`);
+  const hashKey = buildLatexCompileCacheKey(source, cleanEntry, files, returnPdf);
   const cached = latexCompileCache.get(hashKey);
   if (cached) {
     return cached;
   }
 
-  const bundle = readStoredAuthBundle();
-  if (!bundle) {
-    const started = performance.now();
-    const diagnostic = validateLatexSource(source);
-    const result: LatexCompileResult = {
-      success: diagnostic === null,
-      durationMs: Math.max(1, Math.round(performance.now() - started)),
-      compiledAt: new Date().toISOString(),
-      diagnostic,
-    };
-    latexCompileCache.set(hashKey, result);
+  return dedupeRequest(`latex-compile:${hashKey}`, async () => {
+    const bundle = readStoredAuthBundle();
+    const result = await apiFetchJson<LatexCompileResult>('/api/latex/compile', {
+      method: 'POST',
+      auth: Boolean(bundle),
+      body: {
+        source,
+        files,
+        entryFile: cleanEntry,
+        returnPdf,
+      },
+    });
+    if (result.engine !== 'unavailable') {
+      latexCompileCache.set(hashKey, result);
+    }
     return result;
-  }
-
-  const result = await apiFetchJson<LatexCompileResult>('/api/latex/compile', {
-    method: 'POST',
-    body: { source, entryFile: cleanEntry },
   });
-  latexCompileCache.set(hashKey, result);
-  return result;
 }

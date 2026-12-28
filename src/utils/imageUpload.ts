@@ -9,7 +9,8 @@ export function sanitizeImageAssetFileName(rawName: string): string {
     .replace(/[^a-zA-Z0-9._-]+/g, '_')
     .replace(/^_+|_+$/g, '')
     .slice(0, 64) || 'image';
-  const safeExt = IMAGE_EXT_REGEX.test(rawExt) ? rawExt : '.png';
+  // LaTeX / Tectonic \includegraphics supports .png and .jpg/.jpeg reliably; normalize .webp/.gif -> .png
+  const safeExt = /\.(jpe?g|png)$/i.test(rawExt) ? rawExt : '.png';
   return `${safeStem}${safeExt}`;
 }
 
@@ -45,8 +46,11 @@ export async function encodeUploadedImageFile(
   const isAvatar = options?.isAvatar ?? false;
   const maxDimension = isAvatar ? 360 : 960;
   const keepOriginalLimit = isAvatar ? 140 * 1024 : 240 * 1024;
-  const isPngOrGif = file.type === 'image/png' || file.type === 'image/gif' || /\.(png|gif)$/i.test(file.name);
-  const isWebp = file.type === 'image/webp' || /\.webp$/i.test(file.name);
+  const isJpeg = file.type === 'image/jpeg' || /\.jpe?g$/i.test(file.name);
+  const isDirectTexImage =
+    file.type === 'image/png' ||
+    file.type === 'image/jpeg' ||
+    /\.(png|jpe?g)$/i.test(file.name);
 
   const objectUrl = URL.createObjectURL(file);
   try {
@@ -58,7 +62,7 @@ export async function encodeUploadedImageFile(
     });
 
     const largestSide = Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height);
-    if (file.size <= keepOriginalLimit && largestSide <= maxDimension) {
+    if (isDirectTexImage && file.size <= keepOriginalLimit && largestSide <= maxDimension) {
       return await readFileAsDataUrl(file);
     }
 
@@ -72,13 +76,9 @@ export async function encodeUploadedImageFile(
     if (!ctx) throw new Error('Canvas unavailable.');
     ctx.drawImage(img, 0, 0, width, height);
 
-    if (isPngOrGif) {
+    if (!isJpeg) {
       const pngUrl = canvas.toDataURL('image/png');
-      if (pngUrl.length <= 360_000) return pngUrl;
-    }
-    if (isWebp) {
-      const webpUrl = canvas.toDataURL('image/webp', 0.88);
-      if (webpUrl.startsWith('data:image/webp') && webpUrl.length <= 360_000) return webpUrl;
+      if (pngUrl.length <= 420_000) return pngUrl;
     }
     return canvas.toDataURL('image/jpeg', 0.86);
   } finally {

@@ -21,6 +21,7 @@ interface LatexAiDiagnosticsPanelProps {
   globalDiagnostic: LatexDiagnostic | null;
   activeFilePath: string;
   files: ProjectFile[];
+  compileLog?: string;
   onShowResume?: () => void;
 }
 
@@ -33,6 +34,7 @@ export function LatexAiDiagnosticsPanel({
   globalDiagnostic,
   activeFilePath,
   files,
+  compileLog,
   onShowResume,
 }: LatexAiDiagnosticsPanelProps) {
   const dispatch = useAppDispatch();
@@ -41,6 +43,7 @@ export function LatexAiDiagnosticsPanel({
   const [fixLatexWithAi, { isLoading: isFixing }] = useFixLatexWithAiMutation();
   const [fixingIssueId, setFixingIssueId] = useState<string | null>(null);
   const [fixError, setFixError] = useState<string | null>(null);
+  const [showRawLog, setShowRawLog] = useState(false);
 
   const mergedIssues = mergeLatexDiagnosticWithIssues(issues, globalDiagnostic, activeFilePath);
   const errorCount = mergedIssues.filter((it) => it.severity === 'error').length;
@@ -201,6 +204,16 @@ export function LatexAiDiagnosticsPanel({
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
+              {compileLog ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon="terminal"
+                  onClick={() => setShowRawLog((prev) => !prev)}
+                >
+                  {showRawLog ? 'Hide Log' : 'TeX Log'}
+                </Button>
+              ) : null}
               {mergedIssues.length > 1 ? (
                 <Button
                   variant="danger"
@@ -219,11 +232,17 @@ export function LatexAiDiagnosticsPanel({
                   icon="visibility"
                   onClick={onShowResume}
                 >
-                  Show Document
+                  Show PDF
                 </Button>
               ) : null}
             </div>
           </div>
+
+          {showRawLog && compileLog ? (
+            <pre className="p-gutter-md max-h-56 overflow-auto bg-slate-950 text-slate-100 font-mono text-[11px] leading-relaxed border-b border-light-outline-variant/40 whitespace-pre-wrap">
+              {compileLog}
+            </pre>
+          ) : null}
 
           <div className="max-h-[70vh] overflow-y-auto divide-y divide-light-error/20 dark:divide-dark-error/20 bg-light-surface-container-lowest/90 dark:bg-dark-surface-container-low/90">
             {mergedIssues.map((issue) => {

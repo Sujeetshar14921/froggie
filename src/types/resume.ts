@@ -169,15 +169,21 @@ export interface AtsAnalysis {
 
 export interface LatexDiagnostic {
   line: number;
+  filePath?: string;
   title: string;
   suggestion: string;
   fixedSource: string;
+  logSnippet?: string;
 }
 
 export interface LatexCompileResult {
   success: boolean;
   durationMs: number;
   compiledAt: string;
+  engine?: string;
+  log?: string;
+  pageCount?: number;
+  pdfBase64?: string | null;
   diagnostic: LatexDiagnostic | null;
 }
 
