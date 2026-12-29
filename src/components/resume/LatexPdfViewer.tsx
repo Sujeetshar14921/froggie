@@ -23,6 +23,7 @@ interface LatexPdfViewerProps {
   pdfBase64?: string | null;
   pdfUrl?: string;
   zoom?: number;
+  invertColors?: boolean;
   thumbnail?: boolean;
   maxPages?: number;
   onPageCountChange?: (count: number) => void;
@@ -162,6 +163,7 @@ export const LatexPdfViewer = memo(function LatexPdfViewer({
   pdfBase64,
   pdfUrl,
   zoom = 90,
+  invertColors = false,
   thumbnail = false,
   maxPages,
   onPageCountChange,
@@ -335,6 +337,7 @@ export const LatexPdfViewer = memo(function LatexPdfViewer({
             style={{
               width: `${displayWidthPx}px`,
               aspectRatio: `${1 / pageState.aspectRatio}`,
+              ...(invertColors ? { filter: 'invert(0.92) hue-rotate(180deg)' } : undefined),
             }}
             className="relative max-w-full bg-white shadow-sheet rounded-[2px] overflow-hidden border border-black/5"
           >

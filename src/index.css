@@ -92,6 +92,15 @@
   }
 }
 
+@keyframes froggie-progress-slide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(280%);
+  }
+}
+
 @page {
   size: A4 portrait;
   margin: 0;

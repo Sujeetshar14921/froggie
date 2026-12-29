@@ -1,11 +1,18 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import type { DailyPracticeDay, GrowthAnalyticsSnapshot } from '../../types/interviewer';
+import {
+  formatRelativeScheduleBadge,
+  formatScheduledDateTime,
+  type JobTrackerSummary,
+} from '../../types/job';
 import { cn } from '../../utils/cn';
 
 interface DashboardGrowthPanelProps {
   analytics?: GrowthAnalyticsSnapshot;
   isLoading?: boolean;
+  jobSummary?: JobTrackerSummary;
+  isLoadingJobs?: boolean;
 }
 
 interface HeatmapCell {
@@ -16,8 +23,6 @@ interface HeatmapCell {
   resumeUpdatesCount: number;
   isFuture: boolean;
   isToday: boolean;
-  monthIndex: number;
-  dayOfMonth: number;
 }
 
 function getHeatmapTileClass(actionsCount: number): string {
@@ -36,11 +41,10 @@ function getHeatmapTileClass(actionsCount: number): string {
   return 'bg-emerald-600 dark:bg-emerald-400';
 }
 
-function buildLeetCodeStreakGrid(analytics: GrowthAnalyticsSnapshot): {
+function buildCompactStreakGrid(analytics: GrowthAnalyticsSnapshot): {
   weeks: HeatmapCell[][];
-  monthLabels: Array<string | null>;
+  monthMarkers: Array<{ label: string; colIndex: number }>;
   totalActiveDays: number;
-  totalActionsCount: number;
 } {
   const dayMap = new Map<string, DailyPracticeDay>();
   for (const d of analytics.last7Days) {
@@ -55,34 +59,36 @@ function buildLeetCodeStreakGrid(analytics: GrowthAnalyticsSnapshot): {
     new Date().toISOString().slice(0, 10);
   const anchorDate = new Date(`${anchorIso}T00:00:00Z`);
 
-  // End grid on the Saturday of the current week (7 rows: Sun..Sat, just like LeetCode)
   const anchorDow = anchorDate.getUTCDay();
   const gridEnd = new Date(anchorDate);
   gridEnd.setUTCDate(anchorDate.getUTCDate() + (6 - anchorDow));
 
-  const WEEK_COUNT = 22;
+  // 16 weeks keeps dotted grid crisp, balanced, and compact vertically
+  const WEEK_COUNT = 16;
   const gridStart = new Date(gridEnd);
   gridStart.setUTCDate(gridEnd.getUTCDate() - (WEEK_COUNT * 7 - 1));
 
   const weeks: HeatmapCell[][] = [];
-  const monthLabels: Array<string | null> = [];
+  const monthMarkers: Array<{ label: string; colIndex: number }> = [];
   let prevLabeledMonth = -1;
+  let lastMarkerCol = -4;
 
   for (let w = 0; w < WEEK_COUNT; w += 1) {
     const col: HeatmapCell[] = [];
-    let labelForWeek: string | null = null;
-
     for (let d = 0; d < 7; d += 1) {
       const dt = new Date(gridStart);
       dt.setUTCDate(gridStart.getUTCDate() + w * 7 + d);
       const iso = dt.toISOString().slice(0, 10);
       const entry = dayMap.get(iso);
       const monthIdx = dt.getUTCMonth();
-      const dom = dt.getUTCDate();
 
-      if (dom <= 7 && monthIdx !== prevLabeledMonth && !labelForWeek) {
-        labelForWeek = dt.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' });
+      if (dt.getUTCDate() <= 7 && monthIdx !== prevLabeledMonth && w - lastMarkerCol >= 3) {
+        monthMarkers.push({
+          label: dt.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' }),
+          colIndex: w,
+        });
         prevLabeledMonth = monthIdx;
+        lastMarkerCol = w;
       }
 
       col.push({
@@ -98,202 +104,326 @@ function buildLeetCodeStreakGrid(analytics: GrowthAnalyticsSnapshot): {
         resumeUpdatesCount: Number(entry?.resumeUpdatesCount ?? 0),
         isFuture: iso > anchorIso,
         isToday: iso === anchorIso,
-        monthIndex: monthIdx,
-        dayOfMonth: dom,
       });
     }
-
     weeks.push(col);
-    monthLabels.push(labelForWeek);
   }
 
   let computedActive = 0;
-  let computedActions = 0;
   dayMap.forEach((d) => {
     if (d.actionsCount > 0) computedActive += 1;
-    computedActions += Number(d.actionsCount ?? 0);
   });
 
   return {
     weeks,
-    monthLabels,
+    monthMarkers,
     totalActiveDays: analytics.totalActiveDays ?? computedActive,
-    totalActionsCount: analytics.totalActionsCount ?? computedActions,
   };
 }
 
-export function DashboardGrowthPanel({ analytics, isLoading = false }: DashboardGrowthPanelProps) {
-  if (isLoading || !analytics) {
+function getComparisonBarVisual(
+  score: number,
+  prevScore: number | null,
+): { barClass: string; badgeText: string; trendLabel: string } {
+  if (prevScore === null) {
+    return {
+      barClass: 'bg-gradient-to-t from-indigo-600 to-sky-400',
+      badgeText: 'Base',
+      trendLabel: 'Baseline interview',
+    };
+  }
+  const diff = score - prevScore;
+  if (diff > 0) {
+    return {
+      barClass: 'bg-gradient-to-t from-emerald-600 to-teal-400',
+      badgeText: `+${diff}%`,
+      trendLabel: `Improved +${diff}% vs previous`,
+    };
+  }
+  if (diff < 0) {
+    return {
+      barClass: 'bg-gradient-to-t from-rose-600 to-orange-400',
+      badgeText: `${diff}%`,
+      trendLabel: `Down ${diff}% vs previous`,
+    };
+  }
+  return {
+    barClass: 'bg-gradient-to-t from-amber-500 to-yellow-400',
+    badgeText: '0%',
+    trendLabel: 'Same as previous interview',
+  };
+}
+
+export function DashboardGrowthPanel({
+  analytics,
+  isLoading = false,
+  jobSummary,
+  isLoadingJobs = false,
+}: DashboardGrowthPanelProps) {
+  const streakGrid = useMemo(
+    () => (analytics ? buildCompactStreakGrid(analytics) : null),
+    [analytics],
+  );
+
+  if (isLoading || !analytics || !streakGrid) {
     return (
       <section
-        aria-label="Growth and daily practice overview"
-        className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 animate-pulse"
+        aria-label="Job tracker, interview readiness, and practice streak"
+        className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 animate-pulse"
       >
         {[0, 1, 2].map((idx) => (
           <div
             key={idx}
-            className="h-44 rounded-2xl border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low"
+            className="h-40 rounded-2xl border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low"
           />
         ))}
       </section>
     );
   }
 
-  const resumeDelta = analytics.resumeCurrentAvgScore - analytics.resumeInitialAvgScore;
-  const interviewDelta = analytics.interviewCurrentAvgPct - analytics.interviewInitialScorePct;
-  const goalPct = Math.min(
-    100,
-    Math.round((analytics.todayActionsCount / Math.max(1, analytics.dailyGoalActions)) * 100),
-  );
-  const actionsRemaining = Math.max(0, analytics.dailyGoalActions - analytics.todayActionsCount);
+  const totalApplied = jobSummary?.totalApplications ?? 0;
+  const appliedCount = jobSummary?.appliedCount ?? 0;
+  const inProgressCount = jobSummary?.inProgressCount ?? 0;
+  const offersCount = jobSummary?.offersCount ?? 0;
+  const rejectedCount = jobSummary?.rejectedCount ?? 0;
+  const scheduledCount = jobSummary?.scheduledCount ?? 0;
+  const nextScheduled = jobSummary?.nextScheduledJob ?? null;
+  const nextCountdown = formatRelativeScheduleBadge(nextScheduled?.scheduledAt);
 
-  // Show up to 6 recent sessions chronologically (oldest -> newest) for intuitive trend bars
+  // Show up to 6 recent completed interviews chronologically (oldest -> newest)
   const chronologicalSessions = [...analytics.recentSessions].slice(0, 6).reverse();
-  const streakGrid = useMemo(() => buildLeetCodeStreakGrid(analytics), [analytics]);
+  const latestSession = chronologicalSessions[chronologicalSessions.length - 1] ?? null;
+  const prevSession =
+    chronologicalSessions.length >= 2
+      ? chronologicalSessions[chronologicalSessions.length - 2]
+      : null;
+  const latestVsPrevDelta =
+    latestSession && prevSession
+      ? latestSession.overallScorePct - prevSession.overallScorePct
+      : null;
+  const displayHeadlineScore = latestSession
+    ? latestSession.overallScorePct
+    : analytics.interviewCurrentAvgPct;
 
   return (
     <section
-      aria-label="Resume growth, interview progress, and daily streak"
-      className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"
+      aria-label="Job application status, interview performance graph, and practice streak"
+      className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5"
     >
-      {/* Card 1: Resume Growth & ATS Score Progress */}
-      <article className="rounded-2xl border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-4 sm:p-5 flex flex-col justify-between gap-3.5">
-        <div className="flex items-start justify-between gap-2">
+      {/* Card 1: Clean Compact Job Applications Status */}
+      <article className="rounded-2xl border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-3.5 sm:p-4 flex flex-col justify-between gap-2.5">
+        <div className="flex items-center justify-between gap-2">
           <div>
-            <p className="font-label text-label-sm uppercase tracking-wide text-light-on-surface-variant dark:text-dark-on-surface-variant">
-              Resume ATS Growth
+            <p className="font-label text-[11px] uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              Job Applications
             </p>
-            <div className="flex items-baseline gap-2 mt-1">
-              <span className="font-headline text-headline-md font-semibold text-light-on-surface dark:text-dark-on-surface">
-                {analytics.resumeCurrentAvgScore}%
+            <div className="flex items-baseline gap-2 mt-0.5">
+              <span className="font-headline text-headline-sm font-semibold text-light-on-surface dark:text-dark-on-surface tabular-nums">
+                {isLoadingJobs && !jobSummary ? '...' : totalApplied}
               </span>
               <span
                 className={cn(
-                  'px-2 py-0.5 rounded-full text-[11px] font-label font-medium',
-                  resumeDelta >= 0
-                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-light-error-container text-light-on-error-container',
+                  'px-2 py-0.5 rounded-full text-[11px] font-label font-medium tabular-nums',
+                  scheduledCount > 0
+                    ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                    : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
                 )}
               >
-                {resumeDelta >= 0 ? `+${resumeDelta}` : resumeDelta} pts vs start
+                {scheduledCount > 0
+                  ? `${scheduledCount} scheduled`
+                  : `${inProgressCount} active`}
               </span>
             </div>
           </div>
-          <div className="w-9 h-9 rounded-xl bg-light-primary-container/60 dark:bg-dark-primary-container/60 flex items-center justify-center text-light-primary dark:text-dark-primary shrink-0">
-            <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-              trending_up
+
+          <Link
+            to="/jobs"
+            title="Open Job Tracker"
+            className="w-8 h-8 rounded-lg bg-light-primary-container/60 dark:bg-dark-primary-container/60 flex items-center justify-center text-light-primary dark:text-dark-primary hover:opacity-85 shrink-0"
+          >
+            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+              work
+            </span>
+          </Link>
+        </div>
+
+        <div className="grid grid-cols-4 gap-1.5">
+          <div className="rounded-lg bg-sky-500/10 px-1.5 py-1.5 text-center">
+            <div className="font-headline text-title-sm font-semibold text-sky-700 dark:text-sky-300 tabular-nums leading-tight">
+              {appliedCount}
+            </div>
+            <div className="font-label text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              Applied
+            </div>
+          </div>
+          <div className="rounded-lg bg-amber-500/10 px-1.5 py-1.5 text-center">
+            <div className="font-headline text-title-sm font-semibold text-amber-700 dark:text-amber-300 tabular-nums leading-tight">
+              {inProgressCount}
+            </div>
+            <div className="font-label text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              Rounds
+            </div>
+          </div>
+          <div className="rounded-lg bg-emerald-500/12 px-1.5 py-1.5 text-center">
+            <div className="font-headline text-title-sm font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums leading-tight">
+              {offersCount}
+            </div>
+            <div className="font-label text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              Offers
+            </div>
+          </div>
+          <div className="rounded-lg bg-light-surface-container dark:bg-dark-surface-container px-1.5 py-1.5 text-center">
+            <div className="font-headline text-title-sm font-semibold text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums leading-tight">
+              {rejectedCount}
+            </div>
+            <div className="font-label text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              Closed
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-[11px]">
+          <div className="flex items-center gap-1.5 min-w-0">
+            {nextScheduled && nextCountdown ? (
+              <span className="shrink-0 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 font-label text-[10px] font-semibold">
+                {nextCountdown.label}
+              </span>
+            ) : null}
+            <span className="font-body text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+              {nextScheduled
+                ? `${nextScheduled.company} · ${formatScheduledDateTime(nextScheduled.scheduledAt)}`
+                : 'No upcoming schedule'}
             </span>
           </div>
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center justify-between text-[11px] font-label text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            <span>Initial baseline: {analytics.resumeInitialAvgScore}%</span>
-            <span>{analytics.resumeFixesAppliedCount} fixes applied</span>
+          <div className="flex items-center gap-2 shrink-0 font-label font-medium">
+            <Link
+              to="/jobs?new=1"
+              className="text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-primary hover:underline"
+            >
+              + Add
+            </Link>
+            <Link
+              to="/jobs"
+              className="text-light-primary dark:text-dark-primary hover:underline"
+            >
+              Manage →
+            </Link>
           </div>
-          <div
-            role="progressbar"
-            aria-valuenow={analytics.resumeCurrentAvgScore}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-label="Average resume readiness score"
-            className="h-2.5 w-full rounded-full bg-light-surface-container dark:bg-dark-surface-container overflow-hidden"
-          >
-            <div
-              className="h-full rounded-full bg-light-primary dark:bg-dark-primary transition-all duration-500"
-              style={{ width: `${Math.min(100, Math.max(0, analytics.resumeCurrentAvgScore))}%` }}
-            />
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between gap-2 pt-1 border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60">
-          <span className="text-[11px] font-body text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            Auto-tracked from ATS & LaTeX edits
-          </span>
-          <Link
-            to="/ats"
-            className="text-label-sm font-label font-medium text-light-primary dark:text-dark-primary hover:underline shrink-0"
-          >
-            Run ATS Check →
-          </Link>
         </div>
       </article>
 
-      {/* Card 2: AI Interviewer Growth + Proctored Integrity */}
-      <article className="rounded-2xl border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-4 sm:p-5 flex flex-col justify-between gap-3.5">
-        <div className="flex items-start justify-between gap-2">
+      {/* Card 2: Colorful Previous-vs-Current Interview Performance Bar Graph */}
+      <article className="rounded-2xl border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-3.5 sm:p-4 flex flex-col justify-between gap-2.5">
+        <div className="flex items-center justify-between gap-2">
           <div>
-            <p className="font-label text-label-sm uppercase tracking-wide text-light-on-surface-variant dark:text-dark-on-surface-variant">
+            <p className="font-label text-[11px] uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">
               Interview Readiness
             </p>
-            <div className="flex items-baseline gap-2 mt-1 flex-wrap">
-              <span className="font-headline text-headline-md font-semibold text-light-on-surface dark:text-dark-on-surface">
-                {analytics.interviewCurrentAvgPct}%
+            <div className="flex items-baseline gap-2 mt-0.5">
+              <span className="font-headline text-headline-sm font-semibold text-light-on-surface dark:text-dark-on-surface tabular-nums">
+                {displayHeadlineScore}%
               </span>
-              <span
-                className={cn(
-                  'px-2 py-0.5 rounded-full text-[11px] font-label font-medium',
-                  interviewDelta >= 0
-                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                    : 'bg-warning/15 text-warning',
-                )}
-              >
-                {interviewDelta >= 0 ? `+${interviewDelta}%` : `${interviewDelta}%`} growth
-              </span>
+              {latestVsPrevDelta !== null ? (
+                <span
+                  className={cn(
+                    'px-2 py-0.5 rounded-full text-[11px] font-label font-semibold tabular-nums',
+                    latestVsPrevDelta > 0
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : latestVsPrevDelta < 0
+                        ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                        : 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
+                  )}
+                >
+                  {latestVsPrevDelta > 0
+                    ? `+${latestVsPrevDelta}% ↑ vs prev`
+                    : latestVsPrevDelta < 0
+                      ? `${latestVsPrevDelta}% ↓ vs prev`
+                      : '0% vs prev'}
+                </span>
+              ) : chronologicalSessions.length === 1 ? (
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-label font-medium bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                  Baseline
+                </span>
+              ) : null}
             </div>
           </div>
 
           <span
             title="Average camera & focus integrity score"
-            className="px-2.5 py-1 rounded-full text-[11px] font-label font-medium bg-light-secondary-container text-light-on-secondary-container dark:bg-dark-secondary-container dark:text-dark-on-secondary-container shrink-0"
+            className="px-2 py-0.5 rounded-full text-[11px] font-label font-medium bg-light-secondary-container text-light-on-secondary-container dark:bg-dark-secondary-container dark:text-dark-on-secondary-container shrink-0"
           >
             Integrity {analytics.averageIntegrityPct}%
           </span>
         </div>
 
-        {/* Mini Trend Bars across recent sessions */}
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-end gap-1.5 h-12 pt-1">
-            {chronologicalSessions.length > 0 ? (
-              chronologicalSessions.map((session, idx) => (
+        {/* Compact Colorful Vertical Comparison Bar Graph */}
+        <div className="relative h-[70px] flex items-end gap-2 px-1 border-b border-light-outline-variant/50 dark:border-dark-outline-variant/50">
+          {/* Subtle 50% horizontal guide */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-1/2 border-t border-dashed border-light-outline-variant/35 dark:border-dark-outline-variant/35"
+          />
+
+          {chronologicalSessions.length > 0 ? (
+            Array.from({ length: 6 }, (_, slotIdx) => {
+              const session = chronologicalSessions[slotIdx];
+              if (!session) {
+                return (
+                  <div
+                    key={`empty-${slotIdx}`}
+                    className="flex-1 max-w-[34px] h-full flex flex-col justify-end items-center"
+                  >
+                    <div className="w-full h-1 rounded-t bg-light-surface-container-high/50 dark:bg-white/[0.06]" />
+                  </div>
+                );
+              }
+              const prevScore =
+                slotIdx > 0 ? chronologicalSessions[slotIdx - 1].overallScorePct : null;
+              const visual = getComparisonBarVisual(session.overallScorePct, prevScore);
+              const heightPct = Math.max(8, Math.round(Math.min(100, session.overallScorePct) * 0.78));
+
+              return (
                 <div
                   key={session.id}
-                  title={`${session.targetRole}: ${session.overallScorePct}% (${session.integrityScorePct}% integrity)`}
-                  className="flex-1 flex flex-col items-center justify-end h-full gap-1"
+                  title={`${session.targetRole}: ${session.overallScorePct}% — ${visual.trendLabel} (${session.integrityScorePct}% integrity)`}
+                  className="relative flex-1 max-w-[34px] h-full flex flex-col justify-end items-center"
                 >
-                  <div className="w-full h-full flex items-end">
-                    <div
-                      className={cn(
-                        'w-full rounded-t-md transition-all',
-                        idx === chronologicalSessions.length - 1
-                          ? 'bg-light-primary dark:bg-dark-primary'
-                          : 'bg-light-primary/45 dark:bg-dark-primary/45',
-                      )}
-                      style={{ height: `${Math.max(14, session.overallScorePct)}%` }}
-                    />
-                  </div>
+                  <span className="shrink-0 text-[9px] font-mono font-semibold text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums leading-none mb-0.5">
+                    {session.overallScorePct}%
+                  </span>
+                  <div
+                    className={cn(
+                      'w-full rounded-t-md shadow-xs transition-all duration-300',
+                      visual.barClass,
+                    )}
+                    style={{ height: `${heightPct}%` }}
+                  />
                 </div>
-              ))
-            ) : (
-              <div className="w-full h-full flex items-center text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Complete your first mock interview to unlock score trend bars.
-              </div>
-            )}
-          </div>
-          <div className="flex items-center justify-between text-[11px] font-label text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            <span>{analytics.interviewSessionsCount} mock interview{analytics.interviewSessionsCount === 1 ? '' : 's'}</span>
-            <span>
-              {chronologicalSessions.length > 0
-                ? `Latest: ${chronologicalSessions[chronologicalSessions.length - 1]?.overallScorePct ?? 0}%`
-                : 'No runs yet'}
-            </span>
-          </div>
+              );
+            })
+          ) : (
+            <div className="w-full h-full flex items-center justify-center text-[11px] font-body text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              Run your first AI mock interview to compare scores.
+            </div>
+          )}
         </div>
 
-        <div className="flex items-center justify-between gap-2 pt-1 border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60">
-          <span className="text-[11px] font-body text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            Voice + Text + Webcam Guard
-          </span>
+        <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
+          <div className="flex items-center gap-2 text-[10px] font-label text-light-on-surface-variant dark:text-dark-on-surface-variant">
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-emerald-500" />
+              <span>Up</span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-rose-500" />
+              <span>Down</span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="w-2 h-2 rounded-full bg-sky-500" />
+              <span>Base</span>
+            </span>
+            <span className="opacity-70">· {analytics.interviewSessionsCount} runs</span>
+          </div>
           <Link
             to="/interviewer"
             className="text-label-sm font-label font-medium text-light-primary dark:text-dark-primary hover:underline shrink-0"
@@ -303,18 +433,18 @@ export function DashboardGrowthPanel({ analytics, isLoading = false }: Dashboard
         </div>
       </article>
 
-      {/* Card 3: LeetCode-Style Streak & Contribution Calendar */}
-      <article className="md:col-span-2 xl:col-span-1 rounded-2xl border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-4 sm:p-5 flex flex-col justify-between gap-3">
-        <div className="flex items-start justify-between gap-2">
+      {/* Card 3: Compact LeetCode-Style Streak */}
+      <article className="md:col-span-2 xl:col-span-1 rounded-2xl border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-3.5 sm:p-4 flex flex-col justify-between gap-2.5">
+        <div className="flex items-center justify-between gap-2">
           <div>
-            <p className="font-label text-label-sm uppercase tracking-wide text-light-on-surface-variant dark:text-dark-on-surface-variant">
+            <p className="font-label text-[11px] uppercase tracking-wider text-light-on-surface-variant dark:text-dark-on-surface-variant">
               Practice Streaks
             </p>
-            <div className="flex items-center gap-2 mt-1 flex-wrap">
-              <span className="inline-flex items-center gap-1 font-headline text-headline-md font-semibold text-light-on-surface dark:text-dark-on-surface">
+            <div className="flex items-baseline gap-2 mt-0.5">
+              <span className="inline-flex items-center gap-1 font-headline text-headline-sm font-semibold text-light-on-surface dark:text-dark-on-surface">
                 <span
                   className={cn(
-                    'material-symbols-outlined text-[22px]',
+                    'material-symbols-outlined text-[19px]',
                     analytics.currentStreakDays > 0
                       ? 'text-amber-500'
                       : 'text-light-on-surface-variant/60',
@@ -324,122 +454,82 @@ export function DashboardGrowthPanel({ analytics, isLoading = false }: Dashboard
                   local_fire_department
                 </span>
                 <span>
-                  {analytics.currentStreakDays} Day{analytics.currentStreakDays === 1 ? '' : 's'}
+                  {analytics.currentStreakDays}d
                 </span>
               </span>
               <span className="text-[11px] font-label text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Max: {analytics.longestStreakDays}d • Active: {streakGrid.totalActiveDays}d
+                Best {analytics.longestStreakDays}d
               </span>
             </div>
           </div>
 
           <span
             className={cn(
-              'px-2.5 py-1 rounded-full text-[11px] font-label font-medium inline-flex items-center gap-1 shrink-0',
+              'px-2 py-0.5 rounded-full text-[11px] font-label font-medium inline-flex items-center gap-1 shrink-0',
               analytics.practicedToday
                 ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                 : 'bg-warning/15 text-warning',
             )}
           >
-            <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
+            <span className="material-symbols-outlined text-[13px]" aria-hidden="true">
               {analytics.practicedToday ? 'verified' : 'schedule'}
             </span>
-            <span>{analytics.practicedToday ? 'Practiced Today' : 'Pending Today'}</span>
+            <span>{analytics.practicedToday ? 'Today Done' : 'Pending'}</span>
           </span>
         </div>
 
-        {/* Today's Compact Goal Progress */}
+        {/* Compact Dotted Streak Calendar */}
         <div className="flex flex-col gap-1">
-          <div className="flex items-center justify-between text-[11px] font-label text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            <span>
-              Today: {analytics.todayActionsCount} / {analytics.dailyGoalActions} actions
-            </span>
-            <span>
-              {actionsRemaining === 0 ? 'Daily goal met' : `${actionsRemaining} more today`}
-            </span>
+          <div className="relative h-3.5 text-[10px] font-label text-light-on-surface-variant dark:text-dark-on-surface-variant">
+            {streakGrid.monthMarkers.map((marker) => (
+              <span
+                key={`${marker.label}-${marker.colIndex}`}
+                style={{ left: `${(marker.colIndex / streakGrid.weeks.length) * 100}%` }}
+                className="absolute top-0 leading-none whitespace-nowrap"
+              >
+                {marker.label}
+              </span>
+            ))}
           </div>
-          <div
-            role="progressbar"
-            aria-valuenow={goalPct}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-label="Daily practice goal completion"
-            className="h-1.5 w-full rounded-full bg-light-surface-container dark:bg-dark-surface-container overflow-hidden"
-          >
-            <div
-              className={cn(
-                'h-full rounded-full transition-all duration-500',
-                analytics.practicedToday ? 'bg-emerald-500' : 'bg-warning',
-              )}
-              style={{ width: `${goalPct}%` }}
-            />
+
+          <div className="grid grid-flow-col auto-cols-fr gap-[3px]">
+            {streakGrid.weeks.map((week, wIdx) => (
+              <div key={wIdx} className="grid grid-rows-7 gap-[3px] place-items-center">
+                {week.map((cell) => (
+                  <div
+                    key={cell.dateIso}
+                    title={
+                      cell.isFuture
+                        ? ''
+                        : `${cell.displayDate}: ${cell.actionsCount} action${cell.actionsCount === 1 ? '' : 's'}`
+                    }
+                    className={cn(
+                      'w-2 h-2 rounded-full',
+                      cell.isFuture
+                        ? 'opacity-0 pointer-events-none'
+                        : getHeatmapTileClass(cell.actionsCount),
+                      cell.isToday &&
+                        !cell.isFuture &&
+                        'ring-1 ring-offset-1 ring-offset-light-surface-container-lowest dark:ring-offset-dark-surface-container-low ring-emerald-400 dark:ring-emerald-300',
+                    )}
+                  />
+                ))}
+              </div>
+            ))}
           </div>
         </div>
 
-        {/* LeetCode-style Contribution Heatmap */}
-        <div className="flex flex-col gap-1.5 pt-0.5">
-          <div className="w-full overflow-x-auto no-scrollbar">
-            <div className="min-w-[270px] flex flex-col gap-1">
-              {/* Month Axis Labels */}
-              <div className="grid grid-flow-col auto-cols-fr gap-[3px]">
-                {streakGrid.monthLabels.map((lbl, wIdx) => (
-                  <span
-                    key={wIdx}
-                    className="h-3.5 text-[10px] leading-none font-label text-light-on-surface-variant dark:text-dark-on-surface-variant truncate"
-                  >
-                    {lbl ?? ''}
-                  </span>
-                ))}
-              </div>
-
-              {/* 7-Row x 22-Week Activity Squares */}
-              <div className="grid grid-flow-col auto-cols-fr gap-[3px]">
-                {streakGrid.weeks.map((week, wIdx) => (
-                  <div key={wIdx} className="grid grid-rows-7 gap-[3px]">
-                    {week.map((cell) => (
-                      <div
-                        key={cell.dateIso}
-                        title={
-                          cell.isFuture
-                            ? ''
-                            : cell.actionsCount > 0
-                              ? `${cell.actionsCount} action${cell.actionsCount === 1 ? '' : 's'} on ${cell.displayDate} (${cell.interviewsCount} interview, ${cell.resumeUpdatesCount} resume edit)`
-                              : `No activity on ${cell.displayDate}`
-                        }
-                        aria-label={
-                          cell.isFuture
-                            ? undefined
-                            : `${cell.displayDate}: ${cell.actionsCount} actions`
-                        }
-                        className={cn(
-                          'w-full aspect-square rounded-[2.5px] transition-colors',
-                          cell.isFuture
-                            ? 'opacity-0 pointer-events-none'
-                            : getHeatmapTileClass(cell.actionsCount),
-                          cell.isToday &&
-                            !cell.isFuture &&
-                            'ring-1 ring-emerald-400 dark:ring-emerald-300',
-                        )}
-                      />
-                    ))}
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Bottom Stats + Less..More Legend */}
-          <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] font-label text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            <span>{streakGrid.totalActionsCount} total actions</span>
-            <div className="inline-flex items-center gap-1 shrink-0" aria-label="Activity intensity legend">
-              <span>Less</span>
-              <span className="w-2.5 h-2.5 rounded-[2px] bg-light-surface-container-high/80 dark:bg-white/[0.07]" />
-              <span className="w-2.5 h-2.5 rounded-[2px] bg-emerald-500/35 dark:bg-emerald-500/30" />
-              <span className="w-2.5 h-2.5 rounded-[2px] bg-emerald-500/60 dark:bg-emerald-500/55" />
-              <span className="w-2.5 h-2.5 rounded-[2px] bg-emerald-500/85 dark:bg-emerald-500/80" />
-              <span className="w-2.5 h-2.5 rounded-[2px] bg-emerald-600 dark:bg-emerald-400" />
-              <span>More</span>
-            </div>
+        <div className="flex items-center justify-between gap-2 pt-1 border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60 text-[10px] font-label text-light-on-surface-variant dark:text-dark-on-surface-variant">
+          <span>
+            Today: {analytics.todayActionsCount}/{analytics.dailyGoalActions} · {streakGrid.totalActiveDays} active days
+          </span>
+          <div className="inline-flex items-center gap-1 shrink-0" aria-label="Activity intensity legend">
+            <span>Less</span>
+            <span className="w-2 h-2 rounded-full bg-light-surface-container-high/80 dark:bg-white/[0.07]" />
+            <span className="w-2 h-2 rounded-full bg-emerald-500/45" />
+            <span className="w-2 h-2 rounded-full bg-emerald-500/80" />
+            <span className="w-2 h-2 rounded-full bg-emerald-600 dark:bg-emerald-400" />
+            <span>More</span>
           </div>
         </div>
       </article>

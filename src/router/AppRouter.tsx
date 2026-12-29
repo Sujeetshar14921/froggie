@@ -1,8 +1,9 @@
-import { lazy, type ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { createBrowserRouter, Navigate, RouterProvider, useLocation } from 'react-router-dom';
 import { Button } from '../components/common/Button';
-import { MinDurationSuspense } from '../components/common/LoadingOverlay';
+import { MinimalSpinnerFallback } from '../components/common/LoadingOverlay';
 import { AppLayout } from '../components/layout/AppLayout';
+import { NotFoundPage } from '../pages/NotFoundPage';
 import { useAppSelector } from '../store';
 
 const LazyDashboardPage = lazy(() =>
@@ -29,6 +30,10 @@ const LazyAiInterviewerPage = lazy(() =>
   import('../pages/AiInterviewerPage').then((m) => ({ default: m.AiInterviewerPage })),
 );
 
+const LazyJobsPage = lazy(() =>
+  import('../pages/JobsPage').then((m) => ({ default: m.JobsPage })),
+);
+
 const LazyLoginPage = lazy(() =>
   import('../pages/LoginPage').then((m) => ({ default: m.LoginPage })),
 );
@@ -43,10 +48,6 @@ const LazyForgotPasswordPage = lazy(() =>
 
 const LazyAuthCallbackPage = lazy(() =>
   import('../pages/AuthCallbackPage').then((m) => ({ default: m.AuthCallbackPage })),
-);
-
-const LazyNotFoundPage = lazy(() =>
-  import('../pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })),
 );
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -86,7 +87,7 @@ function RouteErrorFallback() {
 }
 
 function withSuspense(node: ReactNode) {
-  return <MinDurationSuspense>{node}</MinDurationSuspense>;
+  return <Suspense fallback={<MinimalSpinnerFallback />}>{node}</Suspense>;
 }
 
 function RootRedirect() {
@@ -146,6 +147,14 @@ const router = createBrowserRouter([
         ),
       },
       {
+        path: 'jobs',
+        element: withSuspense(
+          <RequireAuth>
+            <LazyJobsPage />
+          </RequireAuth>,
+        ),
+      },
+      {
         path: 'ats',
         element: withSuspense(
           <RequireAuth>
@@ -179,7 +188,7 @@ const router = createBrowserRouter([
       },
       {
         path: '*',
-        element: withSuspense(<LazyNotFoundPage />),
+        element: <NotFoundPage />,
       },
     ],
   },

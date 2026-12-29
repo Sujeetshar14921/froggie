@@ -17,7 +17,7 @@ import {
 } from '../utils/latexProject';
 import { parseLatexZipFile } from '../utils/latexZipParser';
 import { ApiHttpError, apiFetchJson, apiUploadFormData, readStoredAuthBundle } from './apiClient';
-import { applyServerTemplateToDocument } from './templateService';
+import { createDocumentFromServerTemplate } from './templateService';
 
 const GUEST_DRAFT_STORAGE_KEY = 'froggie_guest_draft_v1';
 
@@ -367,35 +367,26 @@ export async function createResumeFromServerTemplateInCache(params: {
   const cleanTitle =
     params.title?.trim() ||
     `${params.template.name.replace(/\s+/g, '_')}_${tplKind === 'cover-letter' ? 'Cover_Letter' : 'Resume'}`;
-  const starter = createBlankResumeDocument({
+
+  const prepared = createDocumentFromServerTemplate(params.template, {
     title: cleanTitle,
-    template: params.template.id,
-    entryFile: tplEntry,
     fullName: bundle?.user.name,
     email: bundle?.user.email,
   });
 
-  const applied = applyServerTemplateToDocument(
-    starter,
-    params.template,
-    undefined,
-    cleanTitle,
-    { preserveExistingContent: false, enforceSameKind: false },
-  );
-
-  const finalEntry = applied.entryFile || tplEntry;
+  const finalEntry = prepared.entryFile || tplEntry;
   const created = await apiFetchJson<ResumeDocument>('/api/resumes', {
     method: 'POST',
     body: {
-      title: applied.title,
+      title: prepared.title,
       documentKind: resolveDocumentKindFromEntryFile(finalEntry),
-      template: applied.template,
+      template: prepared.template,
       entryFile: finalEntry,
-      folders: applied.folders && applied.folders.length > 0 ? applied.folders : ['sections'],
-      files: applied.files ?? [],
-      sectionOrder: applied.sectionOrder,
-      sectionLabels: applied.sectionLabels,
-      data: applied.data,
+      folders: prepared.folders && prepared.folders.length > 0 ? prepared.folders : ['sections'],
+      files: prepared.files ?? [],
+      sectionOrder: prepared.sectionOrder,
+      sectionLabels: prepared.sectionLabels,
+      data: prepared.data,
     },
   });
 

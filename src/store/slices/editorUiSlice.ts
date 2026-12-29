@@ -8,6 +8,7 @@ import type {
 import { DEFAULT_ENTRY_FILE, normalizeProjectPath } from '../../utils/latexProject';
 
 const THEME_STORAGE_KEY = 'froggie_theme_v1';
+const INVERT_PDF_STORAGE_KEY = 'froggie_invert_pdf_v1';
 
 function getInitialTheme(): ThemeMode {
   try {
@@ -19,6 +20,14 @@ function getInitialTheme(): ThemeMode {
   return 'light';
 }
 
+function getInitialInvertPdf(): boolean {
+  try {
+    return localStorage.getItem(INVERT_PDF_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
 export interface ScrollToLineRequest {
   filePath: string;
   line: number;
@@ -27,6 +36,7 @@ export interface ScrollToLineRequest {
 
 export interface EditorUiState {
   theme: ThemeMode;
+  invertPdfPreview: boolean;
   activeFilePath: string;
   openFilePaths: string[];
   expandedFolders: string[];
@@ -45,6 +55,7 @@ export interface EditorUiState {
 
 const initialState: EditorUiState = {
   theme: getInitialTheme(),
+  invertPdfPreview: getInitialInvertPdf(),
   activeFilePath: DEFAULT_ENTRY_FILE,
   openFilePaths: [DEFAULT_ENTRY_FILE],
   expandedFolders: ['sections', 'assets'],
@@ -77,6 +88,14 @@ const editorUiSlice = createSlice({
       state.theme = action.payload;
       try {
         localStorage.setItem(THEME_STORAGE_KEY, state.theme);
+      } catch {
+        // Ignore storage write errors
+      }
+    },
+    toggleInvertPdfPreview(state) {
+      state.invertPdfPreview = !state.invertPdfPreview;
+      try {
+        localStorage.setItem(INVERT_PDF_STORAGE_KEY, String(state.invertPdfPreview));
       } catch {
         // Ignore storage write errors
       }
@@ -248,6 +267,7 @@ const editorUiSlice = createSlice({
 export const {
   toggleTheme,
   setTheme,
+  toggleInvertPdfPreview,
   setActiveFilePath,
   setOpenFilePaths,
   resetFileTabs,

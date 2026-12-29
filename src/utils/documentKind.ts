@@ -26,28 +26,6 @@ export function getEntryFileBasename(entryFile?: string | null): string {
   return base || DEFAULT_ENTRY_FILE;
 }
 
-export function getRequiredEntryFileForKind(kind: DocumentKind): string {
-  return kind === 'cover-letter' ? COVER_LETTER_ENTRY_FILE : RESUME_ENTRY_FILE;
-}
-
-/**
- * Mandatory check: a Resume template can only be applied when the main entry file is `resume.tex`,
- * and a Cover Letter template only when the main entry file is `cover-letter.tex`.
- */
-export function canApplyTemplateToEntryFile(
-  entryFile: string | null | undefined,
-  templateKind: DocumentKind,
-): boolean {
-  const base = getEntryFileBasename(entryFile);
-  if (templateKind === 'cover-letter') {
-    return base === COVER_LETTER_ENTRY_FILE;
-  }
-  if (templateKind === 'resume') {
-    return base === RESUME_ENTRY_FILE;
-  }
-  return false;
-}
-
 /**
  * Identifies document kind strictly from its main/entry filename:
  * - `resume.tex` (or `cv.tex`) -> `'resume'`

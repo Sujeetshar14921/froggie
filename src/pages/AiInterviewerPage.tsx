@@ -604,12 +604,12 @@ export function AiInterviewerPage() {
         onCloseMobile={() => setMobileSidebarOpen(false)}
       />
 
-      <div className="relative flex-1 min-w-0 flex flex-col max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 gap-3">
+      <div className="relative flex-1 min-w-0 flex flex-col w-full px-4 sm:px-6 py-4 gap-3">
         {/* Top Header */}
         <header
           className={cn(
-            'flex flex-wrap items-center justify-between gap-3 py-1',
-            phase !== 'completed' && 'pr-[248px] sm:pr-64',
+            'flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-light-outline-variant/40 dark:border-dark-outline-variant/40',
+            phase !== 'completed' && 'pr-[196px] sm:pr-64',
           )}
         >
           <div className="flex items-center gap-2.5 min-w-0">
@@ -661,7 +661,7 @@ export function AiInterviewerPage() {
 
         {/* Top-Right Camera & Motion Proctor HUD */}
         {phase !== 'completed' && (
-          <div className="fixed top-2 right-2 z-40 w-[236px] sm:w-60">
+          <div className="fixed top-2.5 right-2.5 sm:top-3 sm:right-3 z-40 w-[184px] sm:w-60">
             <ProctorCameraPanel
               proctoringEnabled={phase === 'live' ? Boolean(sessionConfig?.proctoringEnabled) : defaultProctoringEnabled}
               cameraStatus={media.cameraStatus}
@@ -693,16 +693,36 @@ export function AiInterviewerPage() {
 
         <ErrorBoundary title="AI Interviewer module encountered an error">
           {phase === 'ready' ? (
-            <div className="flex-1 min-h-0 flex flex-col max-w-4xl w-full mx-auto gap-4 py-2 justify-center">
-              <div className="flex flex-col sm:flex-row items-center justify-center sm:justify-start gap-3.5 text-center sm:text-left lg:pr-56 2xl:pr-0">
+            <div className="flex-1 min-h-0 flex flex-col max-w-3xl w-full mx-auto gap-5 pt-20 sm:pt-10 lg:pt-4 pb-6 justify-center items-center">
+              <div className="flex flex-col items-center text-center gap-3 max-w-xl">
                 <AiAnimatedOrb state={orbState} size="md" />
-                <div className="flex flex-col gap-0.5">
-                  <h2 className="font-headline text-headline-sm sm:text-headline-md text-light-on-surface dark:text-dark-on-surface">
+                <div className="flex flex-col gap-1">
+                  <h2 className="font-headline text-headline-sm sm:text-headline-md font-semibold text-light-on-surface dark:text-dark-on-surface">
                     Start Your Resume-Based AI Interview
                   </h2>
                   <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    Select or upload your resume, choose your language, and click <strong>Start Interview</strong>.
+                    Personalized questions tailored directly from your resume in your chosen language.
                   </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    <span className="material-symbols-outlined text-[13px] text-light-primary dark:text-dark-primary">
+                      graphic_eq
+                    </span>
+                    Voice + Text
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    <span className="material-symbols-outlined text-[13px] text-light-primary dark:text-dark-primary">
+                      shield
+                    </span>
+                    Proctored Trust Score
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    <span className="material-symbols-outlined text-[13px] text-light-primary dark:text-dark-primary">
+                      insights
+                    </span>
+                    Instant Answer Coaching
+                  </span>
                 </div>
               </div>
 
@@ -1082,10 +1102,12 @@ export function AiInterviewerPage() {
               </section>
             </div>
           ) : completedSummary ? (
-            <InterviewTranscriptReport
-              session={completedSummary}
-              onPracticeAgain={handlePracticeAgain}
-            />
+            <div className="max-w-5xl w-full mx-auto">
+              <InterviewTranscriptReport
+                session={completedSummary}
+                onPracticeAgain={handlePracticeAgain}
+              />
+            </div>
           ) : null}
         </ErrorBoundary>
       </div>

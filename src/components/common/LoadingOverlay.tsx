@@ -1,10 +1,7 @@
 import {
-  Suspense,
-  useCallback,
   useEffect,
   useRef,
   useState,
-  type ReactNode,
 } from 'react';
 import { FrogMascot } from './FrogMascot';
 
@@ -26,8 +23,8 @@ function FrogLoader({ message }: LoadingOverlayProps) {
 }
 
 /**
- * Ensures any loading indicator stays visible for at least `minDurationMs` (default 2s)
- * once it activates, so the jumping mascot animation plays smoothly without flickering.
+ * Ensures main Froggie loader stays visible for at least `minDurationMs` (default 2s)
+ * once activated so the mascot animation completes without flickering.
  */
 export function useMinimumLoading(
   isLoading: boolean,
@@ -100,68 +97,18 @@ export function WorkspaceSkeleton({
   );
 }
 
-function FallbackMountSignal({ onMount }: { onMount: () => void }) {
-  useEffect(() => {
-    onMount();
-  }, [onMount]);
-  return null;
-}
-
-export function MinDurationSuspense({
-  minDurationMs = MIN_LOADING_DURATION_MS,
-  fullscreen = true,
-  children,
-}: {
-  minDurationMs?: number;
-  fullscreen?: boolean;
-  children: ReactNode;
-}) {
-  const [holdVisible, setHoldVisible] = useState(false);
-  const timerRef = useRef<number | null>(null);
-
-  const handleFallbackMount = useCallback(() => {
-    setHoldVisible(true);
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-    }
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null;
-      setHoldVisible(false);
-    }, minDurationMs);
-  }, [minDurationMs]);
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-      }
-    };
-  }, []);
-
+export function MinimalSpinnerFallback({ fullscreen = true }: { fullscreen?: boolean }) {
   return (
-    <div className={fullscreen ? 'relative flex-1 flex flex-col min-h-0' : 'relative min-h-[240px]'}>
-      <Suspense
-        fallback={
-          <>
-            <FallbackMountSignal onMount={handleFallbackMount} />
-            <WorkspaceSkeleton fullscreen={fullscreen} />
-          </>
-        }
-      >
-        {children}
-      </Suspense>
-
-      {holdVisible ? (
-        <div
-          className={
-            fullscreen
-              ? 'fixed inset-0 z-40'
-              : 'absolute inset-0 z-30 flex items-center justify-center bg-light-surface dark:bg-dark-surface'
-          }
-        >
-          <WorkspaceSkeleton fullscreen={fullscreen} />
-        </div>
-      ) : null}
+    <div
+      role="status"
+      aria-label="Loading view"
+      className={
+        fullscreen
+          ? 'flex-1 min-h-[60vh] flex items-center justify-center bg-light-surface dark:bg-dark-surface'
+          : 'min-h-[240px] h-full w-full rounded-xl flex items-center justify-center bg-light-surface-container-low/60 dark:bg-dark-surface-container-low/60'
+      }
+    >
+      <div className="w-7 h-7 rounded-full border-2 border-light-primary dark:border-dark-primary border-t-transparent animate-spin" />
     </div>
   );
 }

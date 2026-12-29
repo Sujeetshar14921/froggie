@@ -1,17 +1,30 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useAppDispatch, useAppSelector } from '../../store';
 import {
   closeFileTab,
   setActiveFilePath,
+  setFolderExpanded,
   showToast,
 } from '../../store/slices/editorUiSlice';
 import {
   includeFileInEntry,
+  redo,
   splitEntryIntoSectionFiles,
+  undo,
   updateFileContent,
+  upsertProjectImages,
 } from '../../store/slices/resumeHistorySlice';
 import { cn } from '../../utils/cn';
+import { encodeUploadedImageFile, sanitizeImageAssetFileName } from '../../utils/imageUpload';
 import { scanLatexFileIssues } from '../../utils/latexDiagnostics';
+import {
+  ensurePackageInEntryContent,
+  findEntryFileForPackage,
+  isPackageLoadedInProject,
+  toggleLatexLineComments,
+  wrapOrToggleCommand,
+  type TextEditResult,
+} from '../../utils/latexEditorCommands';
 import { tokenizeLatexLine } from '../../utils/latexGenerator';
 import {
   DEFAULT_ENTRY_FILE,
@@ -23,19 +36,26 @@ import {
 } from '../../utils/latexProject';
 import { AlertBanner } from '../common/AlertBanner';
 import { Button } from '../common/Button';
+import { LatexFormatToolbar } from './LatexFormatToolbar';
 
 export function LatexEditorPanel() {
   const dispatch = useAppDispatch();
   const { activeFilePath, openFilePaths, scrollToLineRequest } = useAppSelector(
     (state) => state.editorUi,
   );
-  const { latexDiagnostic, present, compiledFiles } = useAppSelector(
+  const { latexDiagnostic, present, past, future, compiledFiles } = useAppSelector(
     (state) => state.resumeHistory,
   );
   const highlightRef = useRef<HTMLPreElement>(null);
   const lineNumRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const lastTexFilePathRef = useRef<string>(DEFAULT_ENTRY_FILE);
+  const pendingSelectionRef = useRef<{
+    path: string;
+    start: number;
+    end: number;
+    scrollTop: number;
+  } | null>(null);
 
   const files = useMemo(() => present.files ?? [], [present.files]);
   const entryFile = present.entryFile || DEFAULT_ENTRY_FILE;
@@ -153,10 +173,175 @@ export function LatexEditorPanel() {
     }
   };
 
+  useLayoutEffect(() => {
+    const pending = pendingSelectionRef.current;
+    if (!pending || pending.path !== currentPath) return;
+    const ta = textareaRef.current;
+    if (!ta) return;
+
+    pendingSelectionRef.current = null;
+    ta.focus({ preventScroll: true });
+    const maxLen = ta.value.length;
+    ta.setSelectionRange(
+      Math.max(0, Math.min(maxLen, pending.start)),
+      Math.max(0, Math.min(maxLen, pending.end)),
+    );
+    ta.scrollTop = pending.scrollTop;
+    if (highlightRef.current) highlightRef.current.scrollTop = pending.scrollTop;
+    if (lineNumRef.current) lineNumRef.current.scrollTop = pending.scrollTop;
+  }, [currentContent, currentPath]);
+
+  const getSelectionSnapshot = useCallback(() => {
+    const ta = textareaRef.current;
+    if (!ta) return { start: 0, end: 0, selectedText: '' };
+    const start = ta.selectionStart ?? 0;
+    const end = ta.selectionEnd ?? start;
+    return {
+      start,
+      end,
+      selectedText: currentContent.slice(start, end),
+    };
+  }, [currentContent]);
+
+  const applyToolbarEdit = useCallback(
+    (
+      transform: (content: string, start: number, end: number) => TextEditResult,
+      options?: {
+        snapshot?: { start: number; end: number; selectedText: string };
+        requiredPackages?: string[];
+        toastMessage?: string;
+      },
+    ) => {
+      if (isImageAsset) return;
+      const snap = options?.snapshot ?? getSelectionSnapshot();
+      const result = transform(currentContent, snap.start, snap.end);
+
+      let finalContent = result.content;
+      let selStart = result.selectionStart;
+      let selEnd = result.selectionEnd;
+
+      const packages = options?.requiredPackages ?? [];
+      if (packages.length > 0) {
+        const entryTarget = findEntryFileForPackage(files, entryFile);
+        const isCurrentEntry =
+          entryTarget &&
+          normalizeProjectPath(entryTarget.path).toLowerCase() ===
+            normalizeProjectPath(currentPath).toLowerCase();
+
+        for (const pkg of packages) {
+          if (isPackageLoadedInProject(files, pkg)) continue;
+          if (isCurrentEntry) {
+            const beforeLen = finalContent.length;
+            const nextWithPkg = ensurePackageInEntryContent(finalContent, pkg);
+            const delta = nextWithPkg.length - beforeLen;
+            if (delta > 0) {
+              const pkgIdx = nextWithPkg.indexOf(`\\usepackage{${pkg}}`);
+              finalContent = nextWithPkg;
+              if (pkgIdx >= 0 && pkgIdx <= selStart) {
+                selStart += delta;
+                selEnd += delta;
+              }
+            }
+          } else if (entryTarget) {
+            const nextEntry = ensurePackageInEntryContent(entryTarget.content, pkg);
+            if (nextEntry !== entryTarget.content) {
+              dispatch(
+                updateFileContent({
+                  path: entryTarget.path,
+                  content: nextEntry,
+                  recordHistory: true,
+                }),
+              );
+            }
+          }
+        }
+      }
+
+      if (finalContent === currentContent) {
+        const ta = textareaRef.current;
+        if (ta) {
+          ta.focus({ preventScroll: true });
+          ta.setSelectionRange(selStart, selEnd);
+        }
+        return;
+      }
+
+      pendingSelectionRef.current = {
+        path: currentPath,
+        start: selStart,
+        end: selEnd,
+        scrollTop: textareaRef.current?.scrollTop ?? 0,
+      };
+      dispatch(
+        updateFileContent({
+          path: currentPath,
+          content: finalContent,
+          recordHistory: true,
+        }),
+      );
+      if (options?.toastMessage) {
+        dispatch(showToast({ message: options.toastMessage }));
+      }
+    },
+    [currentContent, currentPath, dispatch, entryFile, files, getSelectionSnapshot, isImageAsset],
+  );
+
+  const handleToolbarImageUpload = useCallback(
+    async (file: File): Promise<string | null> => {
+      try {
+        const cleanName = sanitizeImageAssetFileName(file.name);
+        const destPath = `assets/${cleanName}`;
+        const content = await encodeUploadedImageFile(file, {
+          isAvatar: isAvatarImagePath(destPath),
+        });
+        dispatch(upsertProjectImages([{ path: destPath, content }]));
+        dispatch(setFolderExpanded({ folder: 'assets', expanded: true }));
+        return destPath;
+      } catch (err) {
+        dispatch(
+          showToast({
+            message: err instanceof Error ? err.message : 'Unable to upload image.',
+            variant: 'error',
+          }),
+        );
+        return null;
+      }
+    },
+    [dispatch],
+  );
+
+  const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (!mod) return;
+    const key = e.key.toLowerCase();
+
+    if (key === 'b' && !e.shiftKey) {
+      e.preventDefault();
+      applyToolbarEdit((c, s, editEnd) => wrapOrToggleCommand(c, s, editEnd, 'textbf'));
+    } else if (key === 'i' && !e.shiftKey) {
+      e.preventDefault();
+      applyToolbarEdit((c, s, editEnd) => wrapOrToggleCommand(c, s, editEnd, 'textit'));
+    } else if (e.key === '/') {
+      e.preventDefault();
+      applyToolbarEdit(toggleLatexLineComments);
+    } else if (key === 'z' && !e.shiftKey) {
+      if (past.length > 0) {
+        e.preventDefault();
+        dispatch(undo());
+      }
+    } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+      if (future.length > 0) {
+        e.preventDefault();
+        dispatch(redo());
+      }
+    }
+  };
+
   return (
-    <div className="flex-1 flex flex-col p-gutter-md lg:p-gutter-lg gap-gutter-md lg:min-h-0 lg:overflow-hidden">
-      {/* Top Multi-File Editor Tabs Bar */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-xs">
+    <div className="flex-1 flex flex-col lg:min-h-0 lg:overflow-hidden">
+      {/* Top Multi-File Editor Tabs + Overleaf Formatting Toolbar */}
+      <div className="shrink-0 flex flex-col">
+        <div className="shrink-0 min-h-[44px] px-gutter-md lg:px-gutter-lg py-1.5 border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low/60 dark:bg-dark-surface-container-low/60 flex flex-wrap items-center justify-between gap-gutter-sm">
         <div
           role="tablist"
           aria-label="Opened project files"
@@ -258,7 +443,24 @@ export function LatexEditorPanel() {
             </Button>
           </div>
         ) : null}
+        </div>
+
+        <LatexFormatToolbar
+          disabled={isImageAsset}
+          canUndo={past.length > 0}
+          canRedo={future.length > 0}
+          files={files}
+          entryFile={entryFile}
+          currentContent={currentContent}
+          getSelectionSnapshot={getSelectionSnapshot}
+          onUndo={() => dispatch(undo())}
+          onRedo={() => dispatch(redo())}
+          onApplyEdit={applyToolbarEdit}
+          onUploadImage={handleToolbarImageUpload}
+        />
       </div>
+
+      <div className="flex-1 min-h-0 flex flex-col px-gutter-md pb-gutter-md pt-gutter-sm lg:px-gutter-lg lg:pb-gutter-lg gap-gutter-sm overflow-hidden">
 
       {!isImageAsset && !isIncluded && !isEntryFile && !isStandalone ? (
         <AlertBanner
@@ -420,6 +622,7 @@ export function LatexEditorPanel() {
             value={currentContent}
             spellCheck={false}
             onScroll={handleScrollSync}
+            onKeyDown={handleEditorKeyDown}
             onChange={(e) =>
               dispatch(updateFileContent({ path: currentPath, content: e.target.value }))
             }
@@ -428,6 +631,7 @@ export function LatexEditorPanel() {
         </div>
       </div>
       )}
+      </div>
     </div>
   );
 }

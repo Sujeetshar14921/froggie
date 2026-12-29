@@ -1,18 +1,13 @@
 import { createSlice, current, type PayloadAction } from '@reduxjs/toolkit';
-import {
-  getTemplateMeta,
-  resolveResumeDocumentKind,
-  resolveTemplateDocumentKind,
-} from '../../constants/templates';
+import { resolveResumeDocumentKind } from '../../constants/templates';
 import { INITIAL_RESUME_DOCUMENT } from '../../constants/initialResume';
 import type {
   LatexDiagnostic,
   ProjectFile,
   ResumeDocument,
   ServerTemplateItem,
-  TemplateId,
 } from '../../types/resume';
-import { applyServerTemplateToDocument } from '../../services/templateService';
+import { createDocumentFromServerTemplate } from '../../services/templateService';
 import { fnv1aHash } from '../../utils/cacheManager';
 import { parseLatexToResumeDocument, validateLatexSource } from '../../utils/latexGenerator';
 import {
@@ -21,7 +16,6 @@ import {
   buildCoverLetterLatex,
   buildNewSectionStub,
   buildProjectFilesFromResume,
-  canApplyTemplateToEntryFile,
   COVER_LETTER_ENTRY_FILE,
   DEFAULT_ENTRY_FILE,
   ensureTexExtension,
@@ -171,7 +165,10 @@ const resumeHistorySlice = createSlice({
       compileProjectSnapshot(state, hydrated, true, true);
     },
 
-    updateFileContent(state, action: PayloadAction<{ path: string; content: string }>) {
+    updateFileContent(
+      state,
+      action: PayloadAction<{ path: string; content: string; recordHistory?: boolean }>,
+    ) {
       const targetPath = normalizeProjectPath(action.payload.path);
       const normalizedContent = action.payload.content.replace(/\r\n?/g, '\n');
       const curDoc = JSON.parse(JSON.stringify(current(state.present))) as ResumeDocument;
@@ -179,6 +176,7 @@ const resumeHistorySlice = createSlice({
       const idx = files.findIndex((f) => normalizeProjectPath(f.path) === targetPath);
 
       if (idx >= 0) {
+        if (files[idx].content === normalizedContent) return;
         files[idx] = { ...files[idx], content: normalizedContent };
       } else {
         files.push({ path: targetPath, content: normalizedContent });
@@ -192,11 +190,12 @@ const resumeHistorySlice = createSlice({
       const entryFile = getEntryFilePath(nextDoc);
       const nowMs = Date.now();
       const shouldPushHistory =
+        Boolean(action.payload.recordHistory) ||
         state.past.length === 0 ||
         lastCodeEditPath !== targetPath ||
         nowMs - lastCodeEditAt > 1200;
-      lastCodeEditAt = nowMs;
-      lastCodeEditPath = targetPath;
+      lastCodeEditAt = action.payload.recordHistory ? 0 : nowMs;
+      lastCodeEditPath = action.payload.recordHistory ? '' : targetPath;
       if (shouldPushHistory) {
         state.past.push(current(state.present));
         if (state.past.length > MAX_HISTORY_LENGTH) {
@@ -481,40 +480,6 @@ const resumeHistorySlice = createSlice({
       );
     },
 
-    updateTemplate(state, action: PayloadAction<TemplateId>) {
-      const curDoc = JSON.parse(JSON.stringify(current(state.present))) as ResumeDocument;
-      const curKind = resolveResumeDocumentKind(curDoc);
-      const tplKind = resolveTemplateDocumentKind(action.payload);
-      const entryPath = getEntryFilePath(curDoc);
-      if (!canApplyTemplateToEntryFile(entryPath, tplKind)) {
-        return;
-      }
-      if ((curKind === 'resume' || curKind === 'cover-letter') && curKind !== tplKind) {
-        return;
-      }
-      const meta = getTemplateMeta(action.payload);
-      const files = (curDoc.files ?? []).map((f) => {
-        if (f.path !== entryPath) return f;
-        if (/^% Template:.*$/m.test(f.content)) {
-          return {
-            ...f,
-            content: f.content.replace(/^% Template:.*$/m, `% Template: ${meta.name}`),
-          };
-        }
-        return f;
-      });
-      state.past = [...state.past.slice(-(MAX_HISTORY_LENGTH - 1)), curDoc];
-      state.future = [];
-      const updated = {
-        ...curDoc,
-        documentKind: curKind === 'resume' || curKind === 'cover-letter' ? curKind : tplKind,
-        template: action.payload,
-        files,
-        updatedAt: new Date().toISOString(),
-      };
-      compileProjectSnapshot(state, updated, true, true);
-    },
-
     updatePhotoUrl(state, action: PayloadAction<string>) {
       const curDoc = JSON.parse(JSON.stringify(current(state.present))) as ResumeDocument;
       curDoc.data.personal.photoUrl = action.payload;
@@ -790,38 +755,27 @@ const resumeHistorySlice = createSlice({
       state.present = curDoc;
     },
 
-    applyServerTemplate(state, action: PayloadAction<ServerTemplateItem>) {
-      const curDoc = JSON.parse(JSON.stringify(current(state.present))) as ResumeDocument;
-      const curKind = resolveResumeDocumentKind(curDoc);
-      const tplKind = resolveTemplateDocumentKind(action.payload);
-      const entryPath = getEntryFilePath(curDoc);
-      if (!canApplyTemplateToEntryFile(entryPath, tplKind)) {
-        return;
-      }
-      if ((curKind === 'resume' || curKind === 'cover-letter') && curKind !== tplKind) {
-        return;
-      }
-      state.past = [...state.past.slice(-(MAX_HISTORY_LENGTH - 1)), curDoc];
-      state.future = [];
-      const updated = applyServerTemplateToDocument(curDoc, action.payload);
-      compileProjectSnapshot(state, updated, true, true);
-    },
+    loadFreshTemplateProject(
+      state,
+      action: PayloadAction<
+        ServerTemplateItem | { template: ServerTemplateItem; title?: string; id?: string }
+      >,
+    ) {
+      const payload = action.payload;
+      const template = 'template' in payload ? payload.template : payload;
+      const customTitle = 'template' in payload ? payload.title : undefined;
+      const customId = 'template' in payload ? payload.id : undefined;
 
-    loadFreshTemplateProject(state, action: PayloadAction<ServerTemplateItem>) {
       const curDoc = JSON.parse(JSON.stringify(current(state.present))) as ResumeDocument;
-      state.past = [...state.past.slice(-(MAX_HISTORY_LENGTH - 1)), curDoc];
+      state.past = [];
       state.future = [];
       state.compiledPdfBase64 = null;
       state.compiledPdfDigest = '';
-      const freshBase = ensureDocFiles(INITIAL_RESUME_DOCUMENT);
-      freshBase.id = curDoc.id;
-      const updated = applyServerTemplateToDocument(
-        freshBase,
-        action.payload,
-        undefined,
-        action.payload.name.replace(/\s+/g, '_'),
-        { preserveExistingContent: false, enforceSameKind: false },
-      );
+
+      const updated = createDocumentFromServerTemplate(template, {
+        id: customId ?? curDoc.id,
+        title: customTitle ?? template.name.replace(/\s+/g, '_'),
+      });
       compileProjectSnapshot(state, updated, false, true);
     },
 
@@ -849,8 +803,6 @@ export const {
   includeFileInEntry,
   splitEntryIntoSectionFiles,
   updateResumeTitle,
-  updateTemplate,
-  applyServerTemplate,
   loadFreshTemplateProject,
   loadImportedZipProject,
   updatePhotoUrl,

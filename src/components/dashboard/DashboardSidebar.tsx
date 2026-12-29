@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { clearResumeMemoryCaches } from '../../services/resumeStorageService';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { useLogoutSessionMutation } from '../../store/api/authApi';
-import { resumeApi, useListServerTemplatesQuery } from '../../store/api/resumeApi';
+import { resumeApi, useListJobsQuery, useListServerTemplatesQuery } from '../../store/api/resumeApi';
 import { signOut } from '../../store/slices/authSlice';
 import { showToast, toggleTheme } from '../../store/slices/editorUiSlice';
 import { cn } from '../../utils/cn';
@@ -20,8 +20,6 @@ interface DashboardSidebarProps {
   latexResumesCount: number;
   activeResumeId: string;
   onCreateNew: () => void;
-  onCreateCustomResume?: () => void;
-  onCreateCustomCoverLetter?: () => void;
   onImportZip?: (file: File) => void;
   isCreating?: boolean;
   isImportingZip?: boolean;
@@ -40,8 +38,6 @@ export function DashboardSidebar({
   latexResumesCount,
   activeResumeId,
   onCreateNew,
-  onCreateCustomResume,
-  onCreateCustomCoverLetter,
   onImportZip,
   isCreating = false,
   isImportingZip = false,
@@ -53,6 +49,7 @@ export function DashboardSidebar({
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const user = useAppSelector((state) => state.auth.user);
+  const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);
   const theme = useAppSelector((state) => state.editorUi.theme);
   const { data: serverTemplates = [] } = useListServerTemplatesQuery();
 
@@ -60,6 +57,9 @@ export function DashboardSidebar({
   const isTemplatesRoute = pathname === '/templates';
   const isAtsRoute = pathname === '/ats';
   const isInterviewerRoute = pathname === '/interviewer';
+  const isJobsRoute = pathname === '/jobs';
+  const { data: jobsData } = useListJobsQuery(undefined, { skip: !isAuthenticated });
+  const totalJobsCount = jobsData?.summary.totalApplications ?? 0;
 
   const [logoutSession] = useLogoutSessionMutation();
 
@@ -124,43 +124,6 @@ export function DashboardSidebar({
         >
           {isCreating ? 'Creating...' : 'New Resume'}
         </Button>
-
-        {(onCreateCustomResume || onCreateCustomCoverLetter) ? (
-          <div className="grid grid-cols-2 gap-1.5">
-            {onCreateCustomResume ? (
-              <Button
-                variant="outline"
-                size="sm"
-                icon="code"
-                disabled={isCreating}
-                onClick={() => {
-                  onCloseMobile();
-                  onCreateCustomResume();
-                }}
-                title="Write a custom LaTeX resume from scratch without a preset template"
-                className="justify-center px-2 text-[11px]"
-              >
-                Blank LaTeX
-              </Button>
-            ) : null}
-            {onCreateCustomCoverLetter ? (
-              <Button
-                variant="outline"
-                size="sm"
-                icon="mail"
-                disabled={isCreating}
-                onClick={() => {
-                  onCloseMobile();
-                  onCreateCustomCoverLetter();
-                }}
-                title="Write a custom LaTeX cover letter from scratch without a template"
-                className="justify-center px-2 text-[11px]"
-              >
-                Cover Letter
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
 
         {onImportZip ? (
           <>
@@ -277,11 +240,7 @@ export function DashboardSidebar({
           </Link>
 
           <Link
-            to={
-              pathname === '/resume' && activeResumeId
-                ? `/templates?resumeId=${encodeURIComponent(activeResumeId)}`
-                : '/templates'
-            }
+            to="/templates"
             onClick={onCloseMobile}
             className={cn(
               'w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg font-label text-label-md transition-colors',
@@ -333,6 +292,29 @@ export function DashboardSidebar({
               record_voice_over
             </span>
             <span>AI Interviewer</span>
+          </Link>
+
+          <Link
+            to="/jobs"
+            onClick={onCloseMobile}
+            className={cn(
+              'w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg font-label text-label-md transition-colors',
+              isJobsRoute
+                ? 'bg-light-secondary-container text-light-on-secondary-container dark:bg-dark-secondary-container dark:text-dark-on-secondary-container'
+                : 'text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container',
+            )}
+          >
+            <span className="inline-flex items-center gap-2">
+              <span className="material-symbols-outlined text-[18px] text-light-primary dark:text-dark-primary" aria-hidden="true">
+                work
+              </span>
+              <span>Job Tracker</span>
+            </span>
+            {totalJobsCount > 0 ? (
+              <span className="px-1.5 py-0.5 rounded bg-light-surface-container-lowest dark:bg-dark-surface-container text-[11px] tabular-nums">
+                {totalJobsCount}
+              </span>
+            ) : null}
           </Link>
         </div>
 

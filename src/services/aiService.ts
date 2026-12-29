@@ -1,4 +1,4 @@
-﻿import type {
+import type {
   FixAtsAiRequest,
   FixAtsAiResponse,
   FixLatexAiRequest,
@@ -43,7 +43,9 @@ export function getAiBackendConfig(): AiBackendConfig {
 
 export async function requestAiLatexFix(req: FixLatexAiRequest): Promise<FixLatexAiResponse> {
   const model = req.model || DEFAULT_GROQ_MODEL;
-  const cacheKey = fnv1aHash(`${model}:${req.filePath}:${req.issueTitle}:${req.latexSource}`);
+  const cacheKey = fnv1aHash(
+    `v2:${model}:${req.filePath}:${req.targetLine ?? 0}:${req.issueTitle}:${req.latexSource}`,
+  );
   const cached = latexFixCache.get(cacheKey);
   if (cached) {
     return { ...cached, latencyMs: 1 };

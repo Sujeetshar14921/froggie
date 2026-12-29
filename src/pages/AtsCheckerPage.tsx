@@ -5,7 +5,7 @@ import { AlertBanner } from '../components/common/AlertBanner';
 import { Button } from '../components/common/Button';
 import { EmptyState } from '../components/common/EmptyState';
 import { ErrorBoundary } from '../components/common/ErrorBoundary';
-import { MinDurationSuspense } from '../components/common/LoadingOverlay';
+import { MinimalSpinnerFallback } from '../components/common/LoadingOverlay';
 import { DashboardSidebar } from '../components/dashboard/DashboardSidebar';
 import { AtsInputsPanel } from '../components/ats/AtsInputsPanel';
 import { AtsKeywordGrid } from '../components/ats/AtsKeywordGrid';
@@ -1095,7 +1095,7 @@ export function AtsCheckerPage() {
                     </div>
 
                     <div className="lg:col-span-4">
-                      <MinDurationSuspense fullscreen={false}>
+                      <Suspense fallback={<MinimalSpinnerFallback fullscreen={false} />}>
                         <LazyAtsPreviewPanel
                           doc={activeDoc}
                           parsedEntities={comparison.parsedEntities}
@@ -1104,7 +1104,7 @@ export function AtsCheckerPage() {
                           engineMeta={comparison.engineMeta}
                           className={mobileTab === 'recruiter' ? 'flex' : 'hidden lg:flex'}
                         />
-                      </MinDurationSuspense>
+                      </Suspense>
                     </div>
                   </section>
                 </div>

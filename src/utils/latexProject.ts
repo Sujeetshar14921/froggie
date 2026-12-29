@@ -5,12 +5,10 @@ import type {
   ResumeDocument,
 } from '../types/resume';
 import {
-  canApplyTemplateToEntryFile,
   COVER_LETTER_ENTRY_FILE,
   DEFAULT_ENTRY_FILE,
   ENTRY_FILE_TO_DOCUMENT_TYPE,
   getEntryFileBasename,
-  getRequiredEntryFileForKind,
   inferDocumentKind,
   normalizeProjectPath,
   resolveDocumentKindFromEntryFile,
@@ -23,12 +21,10 @@ import {
 import { getSectionDisplayLabel } from './sectionStatus';
 
 export {
-  canApplyTemplateToEntryFile,
   COVER_LETTER_ENTRY_FILE,
   DEFAULT_ENTRY_FILE,
   ENTRY_FILE_TO_DOCUMENT_TYPE,
   getEntryFileBasename,
-  getRequiredEntryFileForKind,
   inferDocumentKind,
   normalizeProjectPath,
   resolveDocumentKindFromEntryFile,

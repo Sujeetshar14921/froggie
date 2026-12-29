@@ -13,13 +13,13 @@ import {
 import { DEFAULT_RESUME_ID } from '../constants/initialResume';
 import { useAppDispatch, useAppSelector } from '../store';
 import {
-  useCreateCoverLetterDocMutation,
   useCreateResumeMutation,
   useDeleteResumeMutation,
   useDuplicateResumeMutation,
   useExportResumeMutation,
   useGetGrowthAnalyticsQuery,
   useImportLatexZipMutation,
+  useListJobsQuery,
   useListResumesQuery,
 } from '../store/api/resumeApi';
 import { setIsEditingInputs, setSelectedResumeId } from '../store/slices/atsSlice';
@@ -30,7 +30,6 @@ import {
 import type { ResumeDocument } from '../types/resume';
 import { generateLatexFromResume } from '../utils/latexGenerator';
 import {
-  buildBlankCustomCoverLetterLatex,
   DEFAULT_ENTRY_FILE,
   resolveProjectSource,
 } from '../utils/latexProject';
@@ -45,8 +44,8 @@ export function DashboardPage() {
 
   const { data: savedResumes = [], isLoading } = useListResumesQuery();
   const { data: growthAnalytics, isLoading: isLoadingAnalytics } = useGetGrowthAnalyticsQuery();
+  const { data: jobsData, isLoading: isLoadingJobs } = useListJobsQuery();
   const [createResume, { isLoading: isCreating }] = useCreateResumeMutation();
-  const [createCoverLetterDoc] = useCreateCoverLetterDocMutation();
   const [importLatexZip, { isLoading: isImportingZip }] = useImportLatexZipMutation();
   const [duplicateResume] = useDuplicateResumeMutation();
   const [deleteResume] = useDeleteResumeMutation();
@@ -142,42 +141,6 @@ export function DashboardPage() {
       );
     } catch {
       dispatch(showToast({ message: 'Unable to create resume project.', variant: 'error' }));
-    }
-  };
-
-  const handleCreateCustomResume = async () => {
-    const firstName = (user?.name ?? 'Custom').split(' ')[0] || 'Custom';
-    try {
-      const created = await createResume({
-        title: `${firstName}_Custom_LaTeX_${allResumes.length + 1}`,
-        template: 'custom-latex',
-      }).unwrap();
-      dispatch(showToast({ message: `Created custom LaTeX project "${created.title}"`, variant: 'success' }));
-      navigate(
-        `/resume?id=${encodeURIComponent(created.id)}&file=${encodeURIComponent(created.entryFile || DEFAULT_ENTRY_FILE)}`,
-      );
-    } catch {
-      dispatch(showToast({ message: 'Unable to create custom LaTeX resume.', variant: 'error' }));
-    }
-  };
-
-  const handleCreateCustomCoverLetter = async () => {
-    const firstName = (user?.name ?? 'Cover').split(' ')[0] || 'Cover';
-    try {
-      const created = await createCoverLetterDoc({
-        title: `${firstName}_Cover_Letter_${allResumes.length + 1}`,
-        template: 'custom-cover-letter',
-        latexSource: buildBlankCustomCoverLetterLatex({
-          fullName: user?.name,
-          email: user?.email,
-        }),
-      }).unwrap();
-      dispatch(showToast({ message: `Created custom cover letter "${created.title}"`, variant: 'success' }));
-      navigate(
-        `/resume?id=${encodeURIComponent(created.id)}&file=${encodeURIComponent(created.entryFile || 'cover-letter.tex')}`,
-      );
-    } catch {
-      dispatch(showToast({ message: 'Unable to create custom cover letter.', variant: 'error' }));
     }
   };
 
@@ -286,8 +249,6 @@ export function DashboardPage() {
           latexResumesCount={latexResumesCount}
           activeResumeId={activeDoc.id || DEFAULT_RESUME_ID}
           onCreateNew={() => void handleCreateNewBlank()}
-          onCreateCustomResume={() => void handleCreateCustomResume()}
-          onCreateCustomCoverLetter={() => void handleCreateCustomCoverLetter()}
           onImportZip={(file) => void handleImportZip(file)}
           isCreating={isCreating}
           isImportingZip={isImportingZip}
@@ -351,10 +312,12 @@ export function DashboardPage() {
             </div>
           </header>
 
-          {/* Resume ATS Growth, AI Interview Progress & 7-Day Streak */}
+          {/* Job Application Status, AI Interview Progress & Practice Streak */}
           <DashboardGrowthPanel
             analytics={growthAnalytics}
             isLoading={isLoadingAnalytics}
+            jobSummary={jobsData?.summary}
+            isLoadingJobs={isLoadingJobs}
           />
 
           {/* Horizontal Project Rows Table */}
