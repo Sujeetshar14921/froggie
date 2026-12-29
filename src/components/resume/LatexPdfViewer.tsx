@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { getValidAccessToken } from '../../services/apiClient';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -213,9 +214,16 @@ export const LatexPdfViewer = memo(function LatexPdfViewer({
     const loadPdf = async () => {
       setLoadError(null);
       try {
-        activeTask = decodedBytes
-          ? pdfjsLib.getDocument({ data: decodedBytes.slice() })
-          : pdfjsLib.getDocument({ url: pdfUrl! });
+        if (decodedBytes) {
+          activeTask = pdfjsLib.getDocument({ data: decodedBytes.slice() });
+        } else {
+          const token = await getValidAccessToken();
+          if (cancelled) return;
+          activeTask = pdfjsLib.getDocument({
+            url: pdfUrl!,
+            ...(token ? { httpHeaders: { Authorization: `Bearer ${token}` } } : {}),
+          });
+        }
         const doc = await activeTask.promise;
         if (cancelled) {
           void activeTask.destroy();

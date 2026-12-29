@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { InterviewerLangCode } from '../constants/interviewLanguages';
+import {
+  getSavedAiLanguage,
+  type InterviewerLangCode,
+} from '../constants/interviewLanguages';
 import type { ProctorEventItem, ProctorViolationType } from '../types/interviewer';
 
 export type CameraStatus = 'off' | 'requesting' | 'active' | 'denied' | 'unsupported';
@@ -108,6 +111,7 @@ export function stripSpeechMarkup(markdownText: string): string {
 }
 
 interface UseInterviewerMediaOptions {
+  initialLang?: InterviewerLangCode;
   sessionActive: boolean;
   proctoringEnabled: boolean;
   voiceConversationEnabled: boolean;
@@ -118,6 +122,7 @@ interface UseInterviewerMediaOptions {
 }
 
 export function useInterviewerMedia({
+  initialLang,
   sessionActive,
   proctoringEnabled,
   voiceConversationEnabled,
@@ -149,7 +154,13 @@ export function useInterviewerMedia({
   const [activeWarningAlert, setActiveWarningAlert] = useState<ProctorEventItem | null>(null);
   const [integrityScorePct, setIntegrityScorePct] = useState(100);
 
-  const [lang, setLang] = useState<InterviewerLangCode>('en-IN');
+  const [lang, setLang] = useState<InterviewerLangCode>(() => getSavedAiLanguage(initialLang));
+
+  useEffect(() => {
+    if (initialLang) {
+      setLang(initialLang);
+    }
+  }, [initialLang]);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);

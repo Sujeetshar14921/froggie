@@ -1,4 +1,5 @@
 import { createBlankResumeDocument, DEFAULT_RESUME_ID } from '../constants/initialResume';
+import type { AuthUser } from '../types/auth';
 import type {
   LatexCompileResult,
   ProjectFile,
@@ -17,7 +18,10 @@ import {
 } from '../utils/latexProject';
 import { parseLatexZipFile } from '../utils/latexZipParser';
 import { ApiHttpError, apiFetchJson, apiUploadFormData, readStoredAuthBundle } from './apiClient';
-import { createDocumentFromServerTemplate } from './templateService';
+import {
+  clearServerTemplatesCache,
+  createDocumentFromServerTemplate,
+} from './templateService';
 
 const GUEST_DRAFT_STORAGE_KEY = 'froggie_guest_draft_v1';
 
@@ -42,6 +46,25 @@ function ensureUserCacheScope(): string | null {
 export function clearResumeMemoryCaches(): void {
   resumeDocMemoryCache.clear();
   cachedResumeList = null;
+  clearServerTemplatesCache();
+}
+
+function buildProfileSeed(user?: AuthUser) {
+  if (!user) return {};
+  const links: Array<{ label: string; url: string }> = [];
+  if (user.profile?.linkedinUrl) links.push({ label: 'LinkedIn', url: user.profile.linkedinUrl });
+  if (user.profile?.githubUrl) links.push({ label: 'GitHub', url: user.profile.githubUrl });
+  if (user.profile?.websiteUrl) links.push({ label: 'Portfolio', url: user.profile.websiteUrl });
+
+  return {
+    fullName: user.name,
+    email: user.email,
+    headline: user.profile?.headline,
+    phone: user.profile?.phone,
+    location: user.profile?.location,
+    summary: user.profile?.bio,
+    links,
+  };
 }
 
 function hydrateProjectFiles(doc: ResumeDocument): ResumeDocument {
@@ -98,8 +121,7 @@ export function readCachedResumeSync(resumeId: string): ResumeDocument {
   const user = readStoredAuthBundle()?.user;
   return createBlankResumeDocument({
     id: resumeId || DEFAULT_RESUME_ID,
-    fullName: user?.name,
-    email: user?.email,
+    ...buildProfileSeed(user),
   });
 }
 
@@ -142,8 +164,7 @@ export async function fetchResumeFromCache(resumeId: string): Promise<ResumeDocu
     }
     const starter = createBlankResumeDocument({
       id: DEFAULT_RESUME_ID,
-      fullName: bundle?.user.name,
-      email: bundle?.user.email,
+      ...buildProfileSeed(bundle?.user),
     });
     resumeDocMemoryCache.set(starter.id, starter);
     return starter;
@@ -254,8 +275,7 @@ export async function createResumeInCache(params: {
   const starter = createBlankResumeDocument({
     title: cleanTitle,
     template: params.template || 'classic',
-    fullName: bundle?.user.name,
-    email: bundle?.user.email,
+    ...buildProfileSeed(bundle?.user),
   });
 
   const created = await apiFetchJson<ResumeDocument>('/api/resumes', {
@@ -520,10 +540,8 @@ export async function runLatexCompilation(
   }
 
   return dedupeRequest(`latex-compile:${hashKey}`, async () => {
-    const bundle = readStoredAuthBundle();
     const result = await apiFetchJson<LatexCompileResult>('/api/latex/compile', {
       method: 'POST',
-      auth: Boolean(bundle),
       body: {
         source,
         files,

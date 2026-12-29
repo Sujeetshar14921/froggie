@@ -1,12 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { AlertBanner } from '../components/common/AlertBanner';
 import { Button } from '../components/common/Button';
 import { EmptyState } from '../components/common/EmptyState';
 import { ErrorBoundary } from '../components/common/ErrorBoundary';
 import { MinimalSpinnerFallback } from '../components/common/LoadingOverlay';
-import { DashboardSidebar } from '../components/dashboard/DashboardSidebar';
+import { WorkspaceShell } from '../components/layout/WorkspaceShell';
 import { AtsInputsPanel } from '../components/ats/AtsInputsPanel';
 import { AtsKeywordGrid } from '../components/ats/AtsKeywordGrid';
 import { AtsMistakesPanel } from '../components/ats/AtsMistakesPanel';
@@ -25,7 +25,6 @@ import { useCheckAtsMatchQuery } from '../store/api/atsApi';
 import {
   useCreateCoverLetterDocMutation,
   useCreateCustomResumeDocMutation,
-  useCreateResumeMutation,
   useExportResumeMutation,
   useGetResumeQuery,
   useListResumesQuery,
@@ -90,7 +89,6 @@ const MOBILE_TABS: Array<{ id: AtsMobileTab; label: string }> = [
 
 export function AtsCheckerPage() {
   const dispatch = useAppDispatch();
-  const navigate = useNavigate();
   const { guestModalOpen } = useAppSelector((state) => state.editorUi);
   const { selectedModel, fixedMistakeIds } = useAppSelector((state) => state.ai);
   const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);
@@ -99,13 +97,11 @@ export function AtsCheckerPage() {
   const [tailorWithAi, { isLoading: isTailoringCopy }] = useTailorResumeWithAiMutation();
   const [generateAiCoverLetter, { isLoading: isGeneratingAiCover }] =
     useGenerateCoverLetterWithAiMutation();
-  const [createResume, { isLoading: isCreatingResume }] = useCreateResumeMutation();
   const [saveCustomDoc] = useCreateCustomResumeDocMutation();
   const [saveResume] = useSaveResumeMutation();
   const [saveResumeVersion] = useSaveResumeVersionMutation();
   const [createCoverLetterDoc, { isLoading: isSavingCoverDoc }] = useCreateCoverLetterDocMutation();
   const [recordPracticeActivity] = useRecordPracticeActivityMutation();
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [fixingMistakeId, setFixingMistakeId] = useState<string | null>(null);
   const [optimizingSuggestionId, setOptimizingSuggestionId] = useState<string | null>(null);
   const [fixingKeywordTerm, setFixingKeywordTerm] = useState<string | null>(null);
@@ -623,23 +619,9 @@ export function AtsCheckerPage() {
       ? uploadedFileName
       : activeDoc.title;
 
-  const allWorkspaceResumes = savedResumes;
-  const latexResumesCount = useMemo(
-    () => allWorkspaceResumes.filter((r) => (r.files?.length ?? 0) > 0).length,
-    [allWorkspaceResumes],
-  );
   const hasPendingAiFixes =
     fixedMistakeIds.length < (comparison?.mistakes.length ?? 0) ||
     acceptedSuggestionIds.length < (comparison?.suggestions.length ?? 0);
-
-  const handleCreateNewResume = async () => {
-    try {
-      const created = await createResume({ title: 'Untitled Resume', template: 'classic' }).unwrap();
-      navigate(`/resume?id=${encodeURIComponent(created.id)}&file=${encodeURIComponent(created.entryFile || DEFAULT_ENTRY_FILE)}`);
-    } catch {
-      dispatch(showToast({ message: 'Unable to create resume.', variant: 'error' }));
-    }
-  };
 
   const resultTabs: Array<{ id: AtsResultSectionTab; label: string }> = [
     { id: 'mistakes', label: `Issues (${comparison?.mistakes.length ?? 0})` },
@@ -652,18 +634,7 @@ export function AtsCheckerPage() {
   return (
     <FormProvider {...methods}>
       <ErrorBoundary variant="page" title="ATS Checker error">
-        <div className="min-h-screen w-full bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface flex">
-          <DashboardSidebar
-            activeTab="all"
-            totalResumes={allWorkspaceResumes.length}
-            latexResumesCount={latexResumesCount}
-            activeResumeId={activeDoc.id || DEFAULT_RESUME_ID}
-            onCreateNew={() => void handleCreateNewResume()}
-            isCreating={isCreatingResume}
-            mobileOpen={mobileSidebarOpen}
-            onCloseMobile={() => setMobileSidebarOpen(false)}
-          />
-
+        <WorkspaceShell activeResumeId={activeDoc.id || DEFAULT_RESUME_ID}>
           <div className="flex-1 min-w-0 flex flex-col pb-20 lg:pb-8">
             {/* Mobile 3-Tab Switcher once Results Exist */}
             {hasActiveAnalysis && !showSetupPhase ? (
@@ -702,38 +673,26 @@ export function AtsCheckerPage() {
               </div>
             ) : null}
 
-            <main className="flex-1 min-w-0 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 flex flex-col gap-5">
+            <main className="flex-1 min-w-0 w-full flex flex-col gap-5">
               {/* Calm Workspace Header */}
               <header className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-light-outline-variant/80 dark:border-dark-outline-variant">
-                <div className="flex items-start gap-3 min-w-0">
-                  <button
-                    type="button"
-                    aria-label="Open navigation sidebar"
-                    onClick={() => setMobileSidebarOpen(true)}
-                    className="lg:hidden mt-0.5 w-9 h-9 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center shrink-0"
-                  >
-                    <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                      menu
-                    </span>
-                  </button>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h1 className="font-headline text-headline-sm sm:text-headline-md font-medium text-light-on-surface dark:text-dark-on-surface">
-                        AI ATS Checker
-                      </h1>
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-light-secondary-container text-light-on-secondary-container dark:bg-dark-secondary-container dark:text-dark-on-secondary-container font-label text-[11px]">
-                        <span className="material-symbols-outlined text-[13px]" aria-hidden="true">
-                          auto_awesome
-                        </span>
-                        <span>{aiConfig.isLiveConfigured ? 'Groq AI' : 'AI Preview'}</span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h1 className="font-headline text-headline-sm sm:text-headline-md font-medium text-light-on-surface dark:text-dark-on-surface">
+                      AI ATS Checker
+                    </h1>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-light-secondary-container text-light-on-secondary-container dark:bg-dark-secondary-container dark:text-dark-on-secondary-container font-label text-[11px]">
+                      <span className="material-symbols-outlined text-[13px]" aria-hidden="true">
+                        auto_awesome
                       </span>
-                    </div>
-                    <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5 truncate">
-                      {hasActiveAnalysis && !showSetupPhase
-                        ? `${activeSourceLabel} vs ${targetRoleLabel}`
-                        : 'Compare your resume against a job description and tailor it with AI.'}
-                    </p>
+                      <span>{aiConfig.isLiveConfigured ? 'Groq AI' : 'AI Preview'}</span>
+                    </span>
                   </div>
+                  <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5 truncate">
+                    {hasActiveAnalysis && !showSetupPhase
+                      ? `${activeSourceLabel} vs ${targetRoleLabel}`
+                      : 'Compare your resume against a job description and tailor it with AI.'}
+                  </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1128,7 +1087,7 @@ export function AtsCheckerPage() {
               </div>
             ) : null}
           </div>
-        </div>
+        </WorkspaceShell>
       </ErrorBoundary>
 
       {guestModalOpen ? (

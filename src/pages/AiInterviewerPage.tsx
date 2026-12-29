@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { Button } from '../components/common/Button';
 import { ErrorBoundary } from '../components/common/ErrorBoundary';
-import { DashboardSidebar } from '../components/dashboard/DashboardSidebar';
 import { AiAnimatedOrb, type AiOrbState } from '../components/interviewer/AiAnimatedOrb';
 import {
   InterviewSetupLobby,
@@ -11,9 +10,10 @@ import {
 } from '../components/interviewer/InterviewSetupLobby';
 import { InterviewTranscriptReport } from '../components/interviewer/InterviewTranscriptReport';
 import { ProctorCameraPanel } from '../components/interviewer/ProctorCameraPanel';
+import { WorkspaceShell } from '../components/layout/WorkspaceShell';
 import {
-  INTERVIEW_LANGUAGES,
   getInterviewLanguageMeta,
+  getSavedAiLanguage,
   type InterviewerLangCode,
 } from '../constants/interviewLanguages';
 import { DEFAULT_RESUME_ID } from '../constants/initialResume';
@@ -29,7 +29,6 @@ import {
 } from '../store/api/aiApi';
 import { extractPlainTextFromResume, useParseResumeUploadMutation } from '../store/api/atsApi';
 import {
-  useCreateResumeMutation,
   useListResumesQuery,
   useRecordInterviewSessionMutation,
 } from '../store/api/resumeApi';
@@ -65,12 +64,10 @@ function createTurnId(prefix: string): string {
 
 export function AiInterviewerPage() {
   const dispatch = useAppDispatch();
-  const navigate = useNavigate();
   const { present } = useAppSelector((state) => state.resumeHistory);
   const selectedModel = useAppSelector((state) => state.ai.selectedModel);
 
   const { data: savedResumes = [] } = useListResumesQuery();
-  const [createResume, { isLoading: isCreatingResume }] = useCreateResumeMutation();
   const [parseUpload, { isLoading: isUploadingResume }] = useParseResumeUploadMutation();
   const [generateQuestions, { isLoading: isGeneratingQuestions }] =
     useGenerateInterviewQuestionsMutation();
@@ -82,10 +79,6 @@ export function AiInterviewerPage() {
     () => (savedResumes.length > 0 ? savedResumes : [present]),
     [savedResumes, present],
   );
-  const latexResumesCount = useMemo(
-    () => resumes.filter((r) => (r.files?.length ?? 0) > 0).length,
-    [resumes],
-  );
 
   // Pre-Interview Setup State
   const [sourceTab, setSourceTab] = useState<ResumeSourceTab>('saved');
@@ -93,7 +86,6 @@ export function AiInterviewerPage() {
     () => resumes[0]?.id ?? DEFAULT_RESUME_ID,
   );
   const [uploadedFile, setUploadedFile] = useState<UploadedResumeState | null>(null);
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   const defaultDifficulty: InterviewDifficulty = 'mid';
   const defaultChannelMode: InterviewChannelMode = 'voice-video';
@@ -175,7 +167,11 @@ export function AiInterviewerPage() {
     [dispatch],
   );
 
+  const authUser = useAppSelector((state) => state.auth.user);
+  const preferredAiLanguage = getSavedAiLanguage(authUser?.preferences?.aiLanguage);
+
   const media = useInterviewerMedia({
+    initialLang: preferredAiLanguage,
     sessionActive: phase === 'live',
     proctoringEnabled: phase === 'live' ? Boolean(sessionConfig?.proctoringEnabled) : defaultProctoringEnabled,
     voiceConversationEnabled:
@@ -209,24 +205,6 @@ export function AiInterviewerPage() {
       media.speak(speechText);
     }
   }, [phase, sessionConfig, transcript, media]);
-
-  const handleLanguageChange = (nextCode: InterviewerLangCode) => {
-    media.setLang(nextCode);
-    setSessionError(null);
-    if (phase === 'live' && sessionConfig) {
-      const nextMeta = getInterviewLanguageMeta(nextCode);
-      setSessionConfig({
-        ...sessionConfig,
-        language: nextCode,
-        languageLabel: nextMeta.promptLanguageName,
-      });
-      dispatch(
-        showToast({
-          message: `Switched interview language to ${nextMeta.label}`,
-        }),
-      );
-    }
-  };
 
   const handleUploadResumeFile = async (file: File) => {
     setSessionError(null);
@@ -545,15 +523,6 @@ export function AiInterviewerPage() {
     }
   };
 
-  const handleCreateNewResume = async () => {
-    try {
-      const created = await createResume({ title: 'Untitled Resume', template: 'classic' }).unwrap();
-      navigate(`/resume?id=${encodeURIComponent(created.id)}`);
-    } catch {
-      dispatch(showToast({ message: 'Failed to create resume.', variant: 'error' }));
-    }
-  };
-
   const handlePracticeAgain = () => {
     media.stopCamera();
     media.stopListening();
@@ -592,19 +561,11 @@ export function AiInterviewerPage() {
             : 'Ready';
 
   return (
-    <div className="min-h-screen w-full bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface flex">
-      <DashboardSidebar
-        activeTab="all"
-        totalResumes={resumes.length}
-        latexResumesCount={latexResumesCount}
-        activeResumeId={activeDocId}
-        onCreateNew={() => void handleCreateNewResume()}
-        isCreating={isCreatingResume}
-        mobileOpen={mobileSidebarOpen}
-        onCloseMobile={() => setMobileSidebarOpen(false)}
-      />
-
-      <div className="relative flex-1 min-w-0 flex flex-col w-full px-4 sm:px-6 py-4 gap-3">
+    <WorkspaceShell
+      activeResumeId={activeDocId}
+      rightReserveClassName={phase !== 'completed' ? 'pr-[196px] sm:pr-64' : undefined}
+    >
+      <div className="relative flex-1 min-w-0 w-full flex flex-col gap-3">
         {/* Top Header */}
         <header
           className={cn(
@@ -613,15 +574,6 @@ export function AiInterviewerPage() {
           )}
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileSidebarOpen(true)}
-              aria-label="Open navigation sidebar"
-              className="lg:hidden w-9 h-9 rounded-full border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center shrink-0"
-            >
-              <span className="material-symbols-outlined text-[20px]">menu</span>
-            </button>
-
             <h1 className="font-headline text-title-lg font-medium truncate">
               Froggie AI Interviewer
             </h1>
@@ -701,7 +653,7 @@ export function AiInterviewerPage() {
                     Start Your Resume-Based AI Interview
                   </h2>
                   <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    Personalized questions tailored directly from your resume in your chosen language.
+                    Personalized questions tailored directly from your resume.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
@@ -729,25 +681,23 @@ export function AiInterviewerPage() {
               <InterviewSetupLobby
                 resumes={resumes}
                 sourceTab={sourceTab}
-                onChangeSourceTab={(tab) => {
-                  setSourceTab(tab);
-                  setSessionError(null);
-                }}
                 selectedResumeId={selectedResumeId}
                 onSelectSavedResume={(id) => {
                   setSelectedResumeId(id);
+                  setSourceTab('saved');
+                  setUploadedFile(null);
                   setSessionError(null);
                 }}
                 uploadedFile={uploadedFile}
                 onUploadResumeFile={(f) => void handleUploadResumeFile(f)}
                 onClearUploadedFile={() => {
                   setUploadedFile(null);
+                  setSourceTab('saved');
                   setSessionError(null);
                 }}
                 isUploadingResume={isUploadingResume}
-                languageCode={media.lang}
-                onChangeLanguage={handleLanguageChange}
                 hasResumeContent={hasResumeContent}
+                activeResumeTitle={activeResumeContext.title}
                 isStarting={isGeneratingQuestions}
                 onStartInterview={() => void handleStartInterview()}
               />
@@ -1018,19 +968,6 @@ export function AiInterviewerPage() {
 
                 <div className="flex items-center justify-between gap-2 pt-1">
                   <div className="flex items-center gap-1.5">
-                    <select
-                      aria-label="Switch interview language"
-                      value={media.lang}
-                      onChange={(e) => handleLanguageChange(e.target.value as InterviewerLangCode)}
-                      className="h-8 px-2.5 rounded-full border border-light-outline-variant/75 dark:border-dark-outline-variant/75 bg-light-surface dark:bg-dark-surface text-[11px] font-label font-medium text-light-on-surface-variant dark:text-dark-on-surface-variant hover:border-light-primary focus:outline-none"
-                    >
-                      {INTERVIEW_LANGUAGES.map((l) => (
-                        <option key={l.code} value={l.code}>
-                          {l.shortCode} • {l.label}
-                        </option>
-                      ))}
-                    </select>
-
                     {media.isTtsSupported && (
                       <button
                         type="button"
@@ -1102,7 +1039,7 @@ export function AiInterviewerPage() {
               </section>
             </div>
           ) : completedSummary ? (
-            <div className="max-w-5xl w-full mx-auto">
+            <div className="w-full">
               <InterviewTranscriptReport
                 session={completedSummary}
                 onPracticeAgain={handlePracticeAgain}
@@ -1111,6 +1048,6 @@ export function AiInterviewerPage() {
           ) : null}
         </ErrorBoundary>
       </div>
-    </div>
+    </WorkspaceShell>
   );
 }

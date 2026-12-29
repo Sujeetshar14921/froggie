@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Button } from '../components/common/Button';
 import { ErrorBoundary } from '../components/common/ErrorBoundary';
-import { DashboardSidebar } from '../components/dashboard/DashboardSidebar';
+import { WorkspaceShell } from '../components/layout/WorkspaceShell';
 import { JobFormModal } from '../components/jobs/JobFormModal';
 import { ScheduleRoundModal } from '../components/jobs/ScheduleRoundModal';
 import { DEFAULT_RESUME_ID } from '../constants/initialResume';
@@ -10,7 +10,6 @@ import { useAppDispatch } from '../store';
 import {
   useAddJobRoundMutation,
   useCreateJobMutation,
-  useCreateResumeMutation,
   useDeleteJobMutation,
   useListJobsQuery,
   useListResumesQuery,
@@ -32,7 +31,6 @@ import {
   type UpdateRoundPayload,
 } from '../types/job';
 import { cn } from '../utils/cn';
-import { DEFAULT_ENTRY_FILE } from '../utils/latexProject';
 
 type JobsFilterTab = 'all' | 'applied' | 'active' | 'scheduled' | 'offers' | 'closed';
 type JobsViewMode = 'board' | 'list';
@@ -51,35 +49,35 @@ const BOARD_COLUMNS: Array<{
   accentClass: string;
   statuses: JobApplicationStatus[];
 }> = [
-  {
-    id: 'applied',
-    title: 'Applied',
-    subtitle: 'Waiting for response',
-    accentClass: 'border-t-sky-500',
-    statuses: ['applied'],
-  },
-  {
-    id: 'early',
-    title: 'Screen & OA',
-    subtitle: 'Recruiter call & tests',
-    accentClass: 'border-t-violet-500',
-    statuses: ['screening', 'assessment'],
-  },
-  {
-    id: 'interviews',
-    title: 'Interviews',
-    subtitle: 'Tech, Design & HR rounds',
-    accentClass: 'border-t-amber-500',
-    statuses: ['interviewing', 'hr'],
-  },
-  {
-    id: 'offers',
-    title: 'Offers',
-    subtitle: 'Selected & offer stage',
-    accentClass: 'border-t-emerald-500',
-    statuses: ['offer'],
-  },
-];
+    {
+      id: 'applied',
+      title: 'Applied',
+      subtitle: 'Waiting for response',
+      accentClass: 'border-t-sky-500',
+      statuses: ['applied'],
+    },
+    {
+      id: 'early',
+      title: 'Screen & OA',
+      subtitle: 'Recruiter call & tests',
+      accentClass: 'border-t-violet-500',
+      statuses: ['screening', 'assessment'],
+    },
+    {
+      id: 'interviews',
+      title: 'Interviews',
+      subtitle: 'Tech, Design & HR rounds',
+      accentClass: 'border-t-amber-500',
+      statuses: ['interviewing', 'hr'],
+    },
+    {
+      id: 'offers',
+      title: 'Offers',
+      subtitle: 'Selected & offer stage',
+      accentClass: 'border-t-emerald-500',
+      statuses: ['offer'],
+    },
+  ];
 
 function getCountdownBadgeStyle(tone: 'urgent' | 'soon' | 'upcoming' | 'past'): string {
   if (tone === 'urgent') {
@@ -96,20 +94,17 @@ function getCountdownBadgeStyle(tone: 'urgent' | 'soon' | 'upcoming' | 'past'): 
 
 export function JobsPage() {
   const dispatch = useAppDispatch();
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const quickCompanyRef = useRef<HTMLInputElement>(null);
 
   const { data: jobsData, isLoading: isLoadingJobs } = useListJobsQuery();
   const { data: resumes = [] } = useListResumesQuery();
-  const [createResume, { isLoading: isCreatingResume }] = useCreateResumeMutation();
   const [createJob, { isLoading: isCreatingJob }] = useCreateJobMutation();
   const [updateJob, { isLoading: isUpdatingJob }] = useUpdateJobMutation();
   const [addJobRound, { isLoading: isSchedulingRound }] = useAddJobRoundMutation();
   const [updateJobRound, { isLoading: isUpdatingRound }] = useUpdateJobRoundMutation();
   const [deleteJob] = useDeleteJobMutation();
 
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [viewMode, setViewMode] = useState<JobsViewMode>('board');
   const [filterTab, setFilterTab] = useState<JobsFilterTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -399,20 +394,6 @@ export function JobsPage() {
     }
   };
 
-  const handleCreateNewBlankResume = async () => {
-    try {
-      const created = await createResume({
-        title: `Resume_${resumes.length + 1}`,
-        template: 'classic',
-      }).unwrap();
-      navigate(
-        `/resume?id=${encodeURIComponent(created.id)}&file=${encodeURIComponent(created.entryFile || DEFAULT_ENTRY_FILE)}`,
-      );
-    } catch {
-      dispatch(showToast({ message: 'Unable to create resume.', variant: 'error' }));
-    }
-  };
-
   const activeResumeId = resumes[0]?.id || DEFAULT_RESUME_ID;
 
   const filterTabs: Array<{ id: JobsFilterTab; label: string; count: number }> = [
@@ -460,47 +441,22 @@ export function JobsPage() {
 
   return (
     <ErrorBoundary variant="page" title="Job Tracker error">
-      <div className="flex-1 flex min-h-0 bg-light-surface dark:bg-dark-surface">
-        <DashboardSidebar
-          activeTab="all"
-          totalResumes={resumes.length}
-          latexResumesCount={resumes.filter((r) => (r.files?.length ?? 0) > 0).length}
-          activeResumeId={activeResumeId}
-          onCreateNew={() => void handleCreateNewBlankResume()}
-          isCreating={isCreatingResume}
-          mobileOpen={mobileSidebarOpen}
-          onCloseMobile={() => setMobileSidebarOpen(false)}
-        />
-
-        <main className="flex-1 min-w-0 max-w-6xl w-full mx-auto px-gutter-md lg:px-gutter-xl py-gutter-lg flex flex-col gap-gutter-md">
+      <WorkspaceShell activeResumeId={activeResumeId}>
+        <main className="flex-1 min-w-0 w-full flex flex-col gap-gutter-md">
           {/* Header Row */}
           <header className="flex flex-wrap items-center justify-between gap-gutter-md">
-            <div className="flex items-start gap-3">
-              <button
-                type="button"
-                aria-label="Open workspace sidebar"
-                onClick={() => setMobileSidebarOpen(true)}
-                className="lg:hidden mt-1 px-2.5 py-2 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container inline-flex items-center gap-1.5 font-label text-label-md shrink-0"
-              >
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                  dock_to_right
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="font-headline text-headline-md lg:text-headline-lg text-light-on-surface dark:text-dark-on-surface">
+                  Job Pipeline & Scheduler
+                </h1>
+                <span className="px-2.5 py-0.5 rounded-full bg-light-secondary-container text-light-on-secondary-container dark:bg-dark-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm tabular-nums">
+                  {jobs.length}
                 </span>
-                <span>Menu</span>
-              </button>
-
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="font-headline text-headline-md lg:text-headline-lg text-light-on-surface dark:text-dark-on-surface">
-                    Job Pipeline & Scheduler
-                  </h1>
-                  <span className="px-2.5 py-0.5 rounded-full bg-light-secondary-container text-light-on-secondary-container dark:bg-dark-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm tabular-nums">
-                    {jobs.length}
-                  </span>
-                </div>
-                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5">
-                  Log applied jobs in seconds, 3-tap schedule rounds, and clear each stage step-by-step.
-                </p>
               </div>
+              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5">
+                Log applied jobs in seconds, 3-tap schedule rounds, and clear each stage step-by-step.
+              </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
@@ -1292,7 +1248,7 @@ export function JobsPage() {
             </div>
           )}
         </main>
-      </div>
+      </WorkspaceShell>
 
       <JobFormModal
         open={jobModalOpen}

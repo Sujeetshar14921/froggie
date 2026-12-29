@@ -509,8 +509,8 @@ export function DashboardGrowthPanel({
                         ? 'opacity-0 pointer-events-none'
                         : getHeatmapTileClass(cell.actionsCount),
                       cell.isToday &&
-                        !cell.isFuture &&
-                        'ring-1 ring-offset-1 ring-offset-light-surface-container-lowest dark:ring-offset-dark-surface-container-low ring-emerald-400 dark:ring-emerald-300',
+                      !cell.isFuture &&
+                      'ring-1 ring-offset-1 ring-offset-light-surface-container-lowest dark:ring-offset-dark-surface-container-low ring-emerald-400 dark:ring-emerald-300',
                     )}
                   />
                 ))}

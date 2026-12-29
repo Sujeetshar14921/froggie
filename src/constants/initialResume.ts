@@ -30,6 +30,11 @@ export function createBlankResumeDocument(options?: {
   entryFile?: string;
   fullName?: string;
   email?: string;
+  headline?: string;
+  phone?: string;
+  location?: string;
+  summary?: string;
+  links?: Array<{ label: string; url: string }>;
 }): ResumeDocument {
   const baseDoc: ResumeDocument = {
     id: options?.id?.trim() || DEFAULT_RESUME_ID,
@@ -44,14 +49,15 @@ export function createBlankResumeDocument(options?: {
     data: {
       personal: {
         fullName: options?.fullName?.trim() || 'Your Name',
-        headline: 'Role / Professional Title',
+        headline: options?.headline?.trim() || 'Role / Professional Title',
         email: options?.email?.trim() || 'you@example.com',
-        phone: '',
-        location: '',
+        phone: options?.phone?.trim() || '',
+        location: options?.location?.trim() || '',
         photoUrl: '',
       },
-      links: [],
+      links: options?.links && options.links.length > 0 ? options.links : [],
       summary:
+        options?.summary?.trim() ||
         'Summarize your domain expertise, engineering focus, and measurable achievements in 2 concise lines.',
       education: [
         {

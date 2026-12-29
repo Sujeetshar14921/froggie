@@ -1,9 +1,4 @@
 import { useState, type DragEvent } from 'react';
-import {
-  INTERVIEW_LANGUAGES,
-  type InterviewerLangCode,
-  getInterviewLanguageMeta,
-} from '../../constants/interviewLanguages';
 import type { ResumeDocument } from '../../types/resume';
 import { cn } from '../../utils/cn';
 import { Button } from '../common/Button';
@@ -19,16 +14,14 @@ export interface UploadedResumeState {
 interface InterviewSetupLobbyProps {
   resumes: ResumeDocument[];
   sourceTab: ResumeSourceTab;
-  onChangeSourceTab: (tab: ResumeSourceTab) => void;
   selectedResumeId: string;
   onSelectSavedResume: (id: string) => void;
   uploadedFile: UploadedResumeState | null;
   onUploadResumeFile: (file: File) => void;
   onClearUploadedFile: () => void;
   isUploadingResume: boolean;
-  languageCode: InterviewerLangCode;
-  onChangeLanguage: (code: InterviewerLangCode) => void;
   hasResumeContent: boolean;
+  activeResumeTitle: string;
   isStarting: boolean;
   onStartInterview: () => void;
 }
@@ -36,21 +29,18 @@ interface InterviewSetupLobbyProps {
 export function InterviewSetupLobby({
   resumes,
   sourceTab,
-  onChangeSourceTab,
   selectedResumeId,
   onSelectSavedResume,
   uploadedFile,
   onUploadResumeFile,
   onClearUploadedFile,
   isUploadingResume,
-  languageCode,
-  onChangeLanguage,
   hasResumeContent,
+  activeResumeTitle,
   isStarting,
   onStartInterview,
 }: InterviewSetupLobbyProps) {
   const [isDragging, setIsDragging] = useState(false);
-  const langMeta = getInterviewLanguageMeta(languageCode);
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -60,237 +50,69 @@ export function InterviewSetupLobby({
     if (dropped) onUploadResumeFile(dropped);
   };
 
+  const usingUpload = sourceTab === 'upload' && Boolean(uploadedFile);
+
   return (
     <section
       aria-label="Pre-interview setup lobby"
       className="w-full rounded-2xl border border-light-outline-variant/85 dark:border-dark-outline-variant/85 bg-light-surface-container-lowest/95 dark:bg-dark-surface-container-low/95 p-5 sm:p-6 shadow-xl flex flex-col gap-5"
     >
-      {/* Step 1: Resume Selection or File Upload */}
-      <div className="flex flex-col gap-3 min-w-0">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <span className="w-8 h-8 rounded-xl bg-light-primary/12 dark:bg-dark-primary/15 text-light-primary dark:text-dark-primary flex items-center justify-center shrink-0">
-              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                description
-              </span>
-            </span>
-            <div className="min-w-0">
-              <h3 className="font-title text-title-sm font-semibold text-light-on-surface dark:text-dark-on-surface leading-tight">
-                1. Select or Upload Resume
-              </h3>
-              <p className="font-body text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-                Choose a saved resume or upload PDF, DOCX, .tex, or .txt
-              </p>
-            </div>
-          </div>
-
-          <div
-            role="tablist"
-            aria-label="Resume source"
-            className="inline-flex rounded-lg border border-light-outline-variant/80 dark:border-dark-outline-variant/80 bg-light-surface-container dark:bg-dark-surface-container p-0.5 shrink-0"
-          >
-            {(
-              [
-                { id: 'saved', label: 'Saved Resumes', icon: 'folder_copy' },
-                { id: 'upload', label: 'Upload File', icon: 'upload_file' },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={sourceTab === tab.id}
-                onClick={() => onChangeSourceTab(tab.id)}
-                className={cn(
-                  'inline-flex items-center gap-1.5 px-3 py-1 rounded-md font-label text-[11px] transition-all',
-                  sourceTab === tab.id
-                    ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-high text-light-primary dark:text-dark-primary font-semibold shadow-xs'
-                    : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface',
-                )}
-              >
-                <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
-                  {tab.icon}
-                </span>
-                <span>{tab.label}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {sourceTab === 'saved' ? (
-          resumes.length > 0 ? (
-            <div
-              className={cn(
-                'grid gap-2.5 max-h-[124px] overflow-y-auto pr-0.5',
-                resumes.length === 1 ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2',
-              )}
-            >
-              {resumes.map((doc) => {
-                const active = selectedResumeId === doc.id;
-                return (
-                  <button
-                    key={doc.id}
-                    type="button"
-                    onClick={() => onSelectSavedResume(doc.id)}
-                    className={cn(
-                      'group text-left rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-2.5 transition-all',
-                      active
-                        ? 'border-light-primary dark:border-dark-primary bg-light-primary-container/25 dark:bg-dark-primary-container/20 ring-1 ring-light-primary/30 shadow-xs'
-                        : 'border-light-outline-variant/80 dark:border-dark-outline-variant/80 bg-light-surface-container-low/40 dark:bg-dark-surface-container/35 hover:border-light-primary/60',
-                    )}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className={cn(
-                          'w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors',
-                          active
-                            ? 'bg-light-primary/15 text-light-primary dark:text-dark-primary'
-                            : 'bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant',
-                        )}
-                      >
-                        <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                          article
-                        </span>
-                      </span>
-                      <div className="min-w-0">
-                        <div className="font-label text-label-md font-medium truncate text-light-on-surface dark:text-dark-on-surface">
-                          {doc.title}
-                        </div>
-                        <div className="font-mono text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-                          {doc.entryFile || 'resume.tex'}
-                        </div>
-                      </div>
-                    </div>
-
-                    <span
-                      className={cn(
-                        'material-symbols-outlined text-[18px] shrink-0 transition-opacity',
-                        active
-                          ? 'text-light-primary dark:text-dark-primary opacity-100'
-                          : 'text-light-on-surface-variant/30 opacity-0 group-hover:opacity-60',
-                      )}
-                      aria-hidden="true"
-                    >
-                      check_circle
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="min-h-[82px] rounded-xl border border-dashed border-light-outline-variant dark:border-dark-outline-variant px-4 py-3 flex items-center justify-center text-center text-body-xs text-light-on-surface-variant">
-              No saved resumes yet — switch to <strong className="mx-1">Upload File</strong> to add one.
-            </div>
-          )
-        ) : (
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setIsDragging(true);
-            }}
-            onDragLeave={() => setIsDragging(false)}
-            onDrop={handleDrop}
-            className={cn(
-              'min-h-[82px] rounded-xl border border-dashed px-4 py-3 flex items-center justify-between gap-3 transition-colors',
-              isDragging
-                ? 'border-light-primary bg-light-primary-container/25 dark:border-dark-primary dark:bg-dark-primary-container/20'
-                : 'border-light-outline/80 dark:border-dark-outline/80 bg-light-surface-container-low/50 dark:bg-dark-surface-container/35',
-            )}
-          >
-            {uploadedFile ? (
-              <div className="flex items-center justify-between w-full gap-2.5">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="w-8 h-8 rounded-lg bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                      task
-                    </span>
-                  </span>
-                  <div className="min-w-0">
-                    <div className="font-label text-label-sm font-medium truncate text-light-on-surface dark:text-dark-on-surface">
-                      {uploadedFile.fileName}
-                    </div>
-                    <div className="font-body text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                      {uploadedFile.extractedText.split(/\s+/).filter(Boolean).length} words extracted
-                    </div>
-                  </div>
-                </div>
-                <Button variant="outline" size="sm" icon="close" onClick={onClearUploadedFile}>
-                  Replace
-                </Button>
-              </div>
-            ) : (
-              <>
-                <div className="flex items-center gap-2.5 min-w-0 text-left">
-                  <span className="w-8 h-8 rounded-lg bg-light-primary/12 dark:bg-dark-primary/15 text-light-primary dark:text-dark-primary flex items-center justify-center shrink-0">
-                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                      cloud_upload
-                    </span>
-                  </span>
-                  <div className="min-w-0">
-                    <div className="font-label text-label-sm font-medium truncate text-light-on-surface dark:text-dark-on-surface">
-                      Drop your resume here or browse
-                    </div>
-                    <div className="font-body text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-                      PDF, DOCX, .tex, or .txt (max 5 MB)
-                    </div>
-                  </div>
-                </div>
-                <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary font-label text-label-sm font-medium hover:opacity-95 shrink-0 transition-opacity">
-                  <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                    folder_open
-                  </span>
-                  <span>{isUploadingResume ? 'Reading...' : 'Browse'}</span>
-                  <input
-                    type="file"
-                    accept=".pdf,.docx,.tex,.txt"
-                    disabled={isUploadingResume}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = '';
-                      if (f) onUploadResumeFile(f);
-                    }}
-                    className="sr-only"
-                  />
-                </label>
-              </>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Step 2: Language Picker + Primary CTA Row */}
-      <div className="pt-4 border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60 grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_auto] gap-3.5 items-end">
-        <div className="flex flex-col gap-1.5 min-w-0">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-stretch">
+        {/* Left: Saved Resume Dropdown */}
+        <div
+          className={cn(
+            'rounded-xl border p-4 flex flex-col justify-between gap-3 transition-colors',
+            !usingUpload && hasResumeContent
+              ? 'border-light-primary/70 dark:border-dark-primary/70 bg-light-primary-container/10 dark:bg-dark-primary-container/10'
+              : 'border-light-outline-variant/80 dark:border-dark-outline-variant/80 bg-light-surface-container-low/40 dark:bg-dark-surface-container/35',
+          )}
+        >
           <div className="flex items-center justify-between gap-2">
-            <label
-              htmlFor="interview-language-select"
-              className="flex items-center gap-1.5 font-label text-label-md font-semibold text-light-on-surface dark:text-dark-on-surface"
-            >
-              <span
-                className="material-symbols-outlined text-[16px] text-light-primary dark:text-dark-primary"
-                aria-hidden="true"
-              >
-                translate
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-7 h-7 rounded-lg bg-light-primary/12 dark:bg-dark-primary/15 text-light-primary dark:text-dark-primary flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  description
+                </span>
               </span>
-              <span>2. Interview Language</span>
-            </label>
-            <span className="hidden sm:inline text-[11px] font-body text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
-              {langMeta.sampleGreetingHint}
-            </span>
+              <label
+                htmlFor="interviewer-resume-select"
+                className="font-title text-title-sm font-semibold text-light-on-surface dark:text-dark-on-surface truncate"
+              >
+                Choose Saved Resume
+              </label>
+            </div>
+            {!usingUpload && hasResumeContent ? (
+              <span className="px-2 py-0.5 rounded-full bg-light-primary/15 dark:bg-dark-primary/20 text-light-primary dark:text-dark-primary font-label text-[10px] font-semibold shrink-0">
+                Active
+              </span>
+            ) : null}
           </div>
 
           <div className="relative">
             <select
-              id="interview-language-select"
-              value={languageCode}
-              onChange={(e) => onChangeLanguage(e.target.value as InterviewerLangCode)}
-              className="w-full appearance-none rounded-xl border border-light-outline-variant/85 dark:border-dark-outline-variant/85 bg-light-surface dark:bg-dark-surface pl-3.5 pr-9 py-2.5 text-body-sm font-medium text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:ring-2 focus:ring-light-primary/15 focus:outline-none transition-all cursor-pointer"
+              id="interviewer-resume-select"
+              aria-label="Choose saved resume"
+              value={usingUpload ? '' : selectedResumeId}
+              disabled={resumes.length === 0 || isStarting}
+              onChange={(e) => {
+                if (e.target.value) onSelectSavedResume(e.target.value);
+              }}
+              className="w-full appearance-none rounded-xl border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface pl-3.5 pr-9 py-2.5 font-body text-body-sm font-medium text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:outline-none cursor-pointer"
             >
-              {INTERVIEW_LANGUAGES.map((l) => (
-                <option key={l.code} value={l.code}>
-                  {l.label}
+              {usingUpload ? (
+                <option value="" disabled>
+                  Switch to a saved resume...
                 </option>
-              ))}
+              ) : null}
+              {resumes.length > 0 ? (
+                resumes.map((doc) => (
+                  <option key={doc.id} value={doc.id}>
+                    {doc.title} ({doc.entryFile || 'resume.tex'})
+                  </option>
+                ))
+              ) : (
+                <option value="">No saved resumes available</option>
+              )}
             </select>
             <span
               className="pointer-events-none material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant absolute right-3 top-1/2 -translate-y-1/2"
@@ -299,6 +121,109 @@ export function InterviewSetupLobby({
               expand_more
             </span>
           </div>
+
+          <p className="font-body text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+            Pick any resume saved in your Froggie workspace.
+          </p>
+        </div>
+
+        {/* Right: Direct Upload Resume Section */}
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDragging(true);
+          }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={handleDrop}
+          className={cn(
+            'rounded-xl border border-dashed p-4 flex flex-col justify-between gap-3 transition-colors',
+            isDragging || usingUpload
+              ? 'border-light-primary dark:border-dark-primary bg-light-primary-container/15 dark:bg-dark-primary-container/15'
+              : 'border-light-outline/80 dark:border-dark-outline/80 bg-light-surface-container-low/40 dark:bg-dark-surface-container/35',
+          )}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-7 h-7 rounded-lg bg-light-primary/12 dark:bg-dark-primary/15 text-light-primary dark:text-dark-primary flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  upload_file
+                </span>
+              </span>
+              <span className="font-title text-title-sm font-semibold text-light-on-surface dark:text-dark-on-surface truncate">
+                Upload Resume
+              </span>
+            </div>
+            {usingUpload ? (
+              <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-label text-[10px] font-semibold shrink-0">
+                Active
+              </span>
+            ) : null}
+          </div>
+
+          {uploadedFile ? (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-light-outline-variant/80 dark:border-dark-outline-variant/80 bg-light-surface dark:bg-dark-surface px-3 py-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="material-symbols-outlined text-[18px] text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true">
+                  task
+                </span>
+                <div className="min-w-0">
+                  <div className="font-label text-label-sm font-medium truncate text-light-on-surface dark:text-dark-on-surface">
+                    {uploadedFile.fileName}
+                  </div>
+                  <div className="font-body text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    {uploadedFile.extractedText.split(/\s+/).filter(Boolean).length} words extracted
+                  </div>
+                </div>
+              </div>
+              <Button variant="ghost" size="sm" icon="close" onClick={onClearUploadedFile}>
+                Remove
+              </Button>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <div className="font-label text-label-sm font-medium truncate text-light-on-surface dark:text-dark-on-surface">
+                  Drop file here or browse
+                </div>
+                <div className="font-body text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                  PDF, DOCX, .tex, or .txt (max 5 MB)
+                </div>
+              </div>
+              <label className="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary font-label text-label-sm font-medium hover:opacity-95 shrink-0 transition-opacity">
+                <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                  cloud_upload
+                </span>
+                <span>{isUploadingResume ? 'Reading...' : 'Upload'}</span>
+                <input
+                  type="file"
+                  accept=".pdf,.docx,.tex,.txt"
+                  disabled={isUploadingResume}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f) onUploadResumeFile(f);
+                  }}
+                  className="sr-only"
+                />
+              </label>
+            </div>
+          )}
+
+          <p className="font-body text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+            Or upload an external resume for this session.
+          </p>
+        </div>
+      </div>
+
+      {/* Primary Action Row */}
+      <div className="pt-4 border-t border-light-outline-variant/60 dark:border-dark-outline-variant/60 flex flex-wrap items-center justify-between gap-3">
+        <div className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant flex items-center gap-1.5 min-w-0">
+          <span className="material-symbols-outlined text-[15px] text-light-primary dark:text-dark-primary shrink-0" aria-hidden="true">
+            check_circle
+          </span>
+          <span className="truncate">
+            Ready with: <strong className="text-light-on-surface dark:text-dark-on-surface">{activeResumeTitle}</strong>
+          </span>
         </div>
 
         <Button
@@ -307,7 +232,7 @@ export function InterviewSetupLobby({
           disabled={!hasResumeContent || isStarting || isUploadingResume}
           onClick={onStartInterview}
           className={cn(
-            'w-full sm:w-auto px-6 py-2.5 rounded-xl font-semibold text-label-md shadow-sm transition-all',
+            'w-full sm:w-auto px-7 py-2.5 rounded-xl font-semibold text-label-md shadow-sm transition-all',
             isStarting && '[&>.material-symbols-outlined]:animate-spin',
             hasResumeContent && !isStarting && 'hover:shadow-md',
           )}

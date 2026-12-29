@@ -1,13 +1,24 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '../components/common/Button';
 import { ErrorBoundary } from '../components/common/ErrorBoundary';
 import { UserAvatar } from '../components/common/UserAvatar';
-import { DashboardSidebar } from '../components/dashboard/DashboardSidebar';
+import { WorkspaceShell } from '../components/layout/WorkspaceShell';
+import { DeleteAccountModal } from '../components/settings/DeleteAccountModal';
+import { ProfileEditorCard } from '../components/settings/ProfileEditorCard';
+import {
+  AI_LANGUAGE_STORAGE_KEY,
+  getInterviewLanguageMeta,
+  getSavedAiLanguage,
+  INTERVIEW_LANGUAGES,
+  saveAiLanguageLocally,
+  type InterviewerLangCode,
+} from '../constants/interviewLanguages';
 import { DEFAULT_RESUME_ID } from '../constants/initialResume';
 import { clearResumeMemoryCaches } from '../services/resumeStorageService';
 import { useAppDispatch, useAppSelector } from '../store';
 import {
+  useDeleteAccountMutation,
   useLogoutSessionMutation,
   useUpdateUserPreferencesMutation,
 } from '../store/api/authApi';
@@ -25,10 +36,16 @@ export function SettingsPage() {
   const [updatePreferences, { isLoading: isSavingPrefs }] =
     useUpdateUserPreferencesMutation();
   const [logoutSession] = useLogoutSessionMutation();
+  const [deleteAccount, { isLoading: isDeletingAccount }] =
+    useDeleteAccountMutation();
 
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [emailNotifications, setEmailNotifications] = useState<boolean>(
     user?.preferences?.emailNotifications ?? true,
+  );
+  const [aiLanguage, setAiLanguage] = useState<InterviewerLangCode>(() =>
+    getSavedAiLanguage(user?.preferences?.aiLanguage),
   );
 
   useEffect(() => {
@@ -41,10 +58,14 @@ export function SettingsPage() {
     }
   }, [user?.preferences?.emailNotifications]);
 
-  const latexResumesCount = useMemo(
-    () => savedResumes.filter((r) => (r.files?.length ?? 0) > 0).length,
-    [savedResumes],
-  );
+  useEffect(() => {
+    if (user?.preferences?.aiLanguage) {
+      const next = getSavedAiLanguage(user.preferences.aiLanguage);
+      setAiLanguage(next);
+      saveAiLanguageLocally(next);
+    }
+  }, [user?.preferences?.aiLanguage]);
+
   const activeResumeId = savedResumes[0]?.id || DEFAULT_RESUME_ID;
 
   const handleToggleThemePreference = async () => {
@@ -77,6 +98,29 @@ export function SettingsPage() {
     }
   };
 
+  const handleChangeAiLanguage = async (nextCode: InterviewerLangCode) => {
+    setAiLanguage(nextCode);
+    saveAiLanguageLocally(nextCode);
+    const meta = getInterviewLanguageMeta(nextCode);
+    try {
+      const res = await updatePreferences({ aiLanguage: nextCode }).unwrap();
+      dispatch(setAuthenticatedUser(res.user));
+      dispatch(
+        showToast({
+          message: `Saved AI Language: ${meta.label}`,
+          variant: 'success',
+        }),
+      );
+    } catch {
+      dispatch(
+        showToast({
+          message: `Applied AI Language (${meta.label}) locally.`,
+          variant: 'warning',
+        }),
+      );
+    }
+  };
+
   const handleSignOut = async () => {
     try {
       await logoutSession().unwrap();
@@ -90,49 +134,65 @@ export function SettingsPage() {
     navigate('/login');
   };
 
+  const handleConfirmDeleteAccount = async (payload: { reason: string; details?: string }) => {
+    setDeleteError(null);
+    try {
+      const res = await deleteAccount(payload).unwrap();
+      clearResumeMemoryCaches();
+      try {
+        localStorage.removeItem(AI_LANGUAGE_STORAGE_KEY);
+        localStorage.removeItem('froggie_ai_model_v1');
+        sessionStorage.removeItem('froggie_guest_draft_v1');
+      } catch {
+        // Ignore local storage cleanup errors
+      }
+      setDeleteModalOpen(false);
+      dispatch(resumeApi.util.resetApiState());
+      dispatch(
+        showToast({
+          message: res.message || 'Your account has been permanently deleted.',
+          variant: 'success',
+        }),
+      );
+      navigate('/login', { replace: true });
+      dispatch(signOut());
+    } catch (err) {
+      const message =
+        typeof err === 'object' && err !== null && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : 'Unable to delete account right now. Please try again.';
+      setDeleteError(message);
+    }
+  };
+
   return (
     <ErrorBoundary variant="page" title="Settings error">
-      <div className="flex-1 flex min-h-0 bg-light-surface dark:bg-dark-surface">
-        <DashboardSidebar
-          activeTab="all"
-          totalResumes={savedResumes.length}
-          latexResumesCount={latexResumesCount}
-          activeResumeId={activeResumeId}
-          onCreateNew={() => navigate('/resume')}
-          mobileOpen={mobileSidebarOpen}
-          onCloseMobile={() => setMobileSidebarOpen(false)}
-        />
-
-        <main className="flex-1 min-w-0 max-w-3xl w-full mx-auto px-gutter-md lg:px-gutter-xl py-gutter-lg lg:py-gutter-xl flex flex-col gap-gutter-lg">
-          <div className="flex flex-wrap items-start gap-3">
-            <button
-              type="button"
-              aria-label="Open navigation sidebar"
-              onClick={() => setMobileSidebarOpen(true)}
-              className="lg:hidden mt-0.5 w-9 h-9 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center shrink-0"
+      <WorkspaceShell activeResumeId={activeResumeId}>
+        <main className="flex-1 min-w-0 w-full flex flex-col gap-gutter-lg">
+          <div>
+            <Link
+              to="/dashboard"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container hover:border-light-primary font-label text-label-sm mb-2"
             >
-              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
-                menu
+              <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                arrow_back
               </span>
-            </button>
-            <div>
-              <Link
-                to="/dashboard"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container hover:border-light-primary font-label text-label-sm mb-2"
-              >
-                <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                  arrow_back
-                </span>
-                <span>Back to Dashboard</span>
-              </Link>
-              <h1 className="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">
-                Settings
-              </h1>
-              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Manage workspace appearance, notifications, and your Froggie account.
-              </p>
-            </div>
+              <span>Back to Dashboard</span>
+            </Link>
+            <h1 className="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">
+              Settings
+            </h1>
+            <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              Manage your profile, workspace appearance, notifications, and Froggie account.
+            </p>
           </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+            <div className="lg:col-span-7">
+              {user ? <ProfileEditorCard user={user} /> : null}
+            </div>
+
+            <div className="lg:col-span-5 flex flex-col gap-gutter-lg">
 
           {/* Appearance Card */}
           <section className="rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-gutter-lg flex items-center justify-between gap-gutter-md">
@@ -150,6 +210,37 @@ export function SettingsPage() {
             >
               Switch to {theme === 'dark' ? 'Light' : 'Dark'}
             </Button>
+          </section>
+
+          {/* AI Language Card */}
+          <section className="rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
+            <div className="min-w-0 flex-1">
+              <h2 className="font-title text-title-lg">AI Language</h2>
+              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                {getInterviewLanguageMeta(aiLanguage).sampleGreetingHint}
+              </p>
+            </div>
+            <div className="relative min-w-[210px]">
+              <select
+                aria-label="AI Language"
+                value={aiLanguage}
+                disabled={isSavingPrefs}
+                onChange={(e) => void handleChangeAiLanguage(e.target.value as InterviewerLangCode)}
+                className="w-full appearance-none rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface pl-3 pr-9 py-2 text-body-sm font-medium text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:outline-none cursor-pointer"
+              >
+                {INTERVIEW_LANGUAGES.map((l) => (
+                  <option key={l.code} value={l.code}>
+                    {l.label}
+                  </option>
+                ))}
+              </select>
+              <span
+                className="pointer-events-none material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant absolute right-2.5 top-1/2 -translate-y-1/2"
+                aria-hidden="true"
+              >
+                expand_more
+              </span>
+            </div>
           </section>
 
           {/* Notifications Card */}
@@ -184,7 +275,7 @@ export function SettingsPage() {
               </div>
             </div>
             <Button
-              variant="danger"
+              variant="outline"
               size="sm"
               icon="logout"
               onClick={() => void handleSignOut()}
@@ -192,8 +283,47 @@ export function SettingsPage() {
               Sign out
             </Button>
           </section>
+
+          {/* Delete Account Card */}
+          <section className="rounded-lg border border-light-error/35 dark:border-dark-error/35 bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
+            <div className="min-w-0 flex-1">
+              <h2 className="font-title text-title-lg text-light-error dark:text-dark-error">
+                Delete Account
+              </h2>
+              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Permanently remove your account, saved resumes, cover letters, job tracker items, and interview history.
+              </p>
+            </div>
+            <Button
+              variant="danger"
+              size="sm"
+              icon="delete_forever"
+              onClick={() => {
+                setDeleteError(null);
+                setDeleteModalOpen(true);
+              }}
+            >
+              Delete Account
+            </Button>
+          </section>
+            </div>
+          </div>
         </main>
-      </div>
+      </WorkspaceShell>
+
+      <DeleteAccountModal
+        open={deleteModalOpen}
+        userEmail={user?.email ?? ''}
+        isDeleting={isDeletingAccount}
+        errorMessage={deleteError}
+        onCancel={() => {
+          if (!isDeletingAccount) {
+            setDeleteError(null);
+            setDeleteModalOpen(false);
+          }
+        }}
+        onConfirm={handleConfirmDeleteAccount}
+      />
     </ErrorBoundary>
   );
 }

@@ -1,9 +1,22 @@
+import type { InterviewerLangCode } from '../constants/interviewLanguages';
+
 export type AuthProviderType = 'email' | 'google';
 export type UserRole = 'user' | 'admin';
 
 export interface UserPreferences {
   theme?: 'light' | 'dark';
   emailNotifications?: boolean;
+  aiLanguage?: InterviewerLangCode;
+}
+
+export interface UserProfileDetails {
+  headline?: string;
+  phone?: string;
+  location?: string;
+  bio?: string;
+  linkedinUrl?: string;
+  githubUrl?: string;
+  websiteUrl?: string;
 }
 
 export interface AuthUser {
@@ -13,6 +26,7 @@ export interface AuthUser {
   avatarUrl?: string;
   provider: AuthProviderType;
   role?: UserRole;
+  profile?: UserProfileDetails;
   preferences?: UserPreferences;
 }
 

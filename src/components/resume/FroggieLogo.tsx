@@ -4,17 +4,19 @@ import { cn } from '../../utils/cn';
 interface FroggieLogoProps {
   compact?: boolean;
   inverted?: boolean;
+  to?: string;
   className?: string;
 }
 
 export function FroggieLogo({
   compact = false,
   inverted = false,
+  to = '/dashboard',
   className,
 }: FroggieLogoProps) {
   return (
     <Link
-      to="/dashboard"
+      to={to}
       className={cn(
         'flex items-center gap-3 shrink-0 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary rounded',
         className,

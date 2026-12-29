@@ -5,6 +5,7 @@ import type {
   AuthUser,
   ServerLoginRateLimitStatus,
   UserPreferences,
+  UserProfileDetails,
 } from '../../types/auth';
 import { resumeApi } from './resumeApi';
 
@@ -203,6 +204,26 @@ export const authApi = resumeApi.injectEndpoints({
       },
     }),
 
+    updateUserProfile: builder.mutation<
+      { user: AuthUser; message: string },
+      { name: string; avatarUrl?: string | null } & UserProfileDetails
+    >({
+      async queryFn(body) {
+        try {
+          const data = await apiFetchJson<{ user: AuthUser; message: string }>(
+            '/api/auth/profile',
+            {
+              method: 'PATCH',
+              body,
+            },
+          );
+          return { data };
+        } catch (err) {
+          return { error: toRtkError(err, 'Unable to update profile.') };
+        }
+      },
+    }),
+
     logoutSession: builder.mutation<{ ok: boolean }, void>({
       async queryFn() {
         try {
@@ -212,6 +233,48 @@ export const authApi = resumeApi.injectEndpoints({
           return { data };
         } catch {
           return { data: { ok: true } };
+        }
+      },
+    }),
+
+    deleteAccount: builder.mutation<
+      { deleted: boolean; email: string; message: string },
+      { reason: string; details?: string }
+    >({
+      async queryFn(body) {
+        try {
+          const data = await apiFetchJson<{
+            deleted: boolean;
+            email: string;
+            message: string;
+          }>('/api/auth/account', {
+            method: 'DELETE',
+            body,
+          });
+          return { data };
+        } catch (err) {
+          return { error: toRtkError(err, 'Unable to delete account right now.') };
+        }
+      },
+    }),
+
+    submitFeedback: builder.mutation<
+      { ok: boolean; message: string },
+      { rating: number; category: string; name?: string; email?: string; message: string }
+    >({
+      async queryFn(body) {
+        try {
+          const data = await apiFetchJson<{ ok: boolean; message: string }>(
+            '/api/auth/feedback',
+            {
+              method: 'POST',
+              body,
+              auth: false,
+            },
+          );
+          return { data };
+        } catch (err) {
+          return { error: toRtkError(err, 'Unable to submit feedback right now.') };
         }
       },
     }),
@@ -229,5 +292,8 @@ export const {
   useRequestPasswordResetMutation,
   useConfirmPasswordResetMutation,
   useUpdateUserPreferencesMutation,
+  useUpdateUserProfileMutation,
   useLogoutSessionMutation,
+  useDeleteAccountMutation,
+  useSubmitFeedbackMutation,
 } = authApi;

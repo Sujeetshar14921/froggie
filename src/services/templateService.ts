@@ -33,9 +33,7 @@ export async function fetchServerTemplates(forceRefresh = false): Promise<Server
     }
   }
 
-  const normalized = await apiFetchJson<ServerTemplateItem[]>('/templates', {
-    auth: false,
-  });
+  const normalized = await apiFetchJson<ServerTemplateItem[]>('/templates');
 
   if (Array.isArray(normalized)) {
     registerServerTemplateMetas(normalized);

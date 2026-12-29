@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { toggleTheme } from '../../store/slices/editorUiSlice';
 import { Button } from '../common/Button';
-import { FrogMascot } from '../common/FrogMascot';
 import { FroggieLogo } from '../resume/FroggieLogo';
 import { cn } from '../../utils/cn';
 
@@ -41,36 +40,21 @@ export function AuthCardShell({
         />
 
         <div className="relative z-10">
-          <FroggieLogo inverted />
+          <FroggieLogo to="/" inverted />
         </div>
 
-        <div className="relative z-10 flex flex-col items-center text-center max-w-md mx-auto my-auto py-8 gap-5">
-          <FrogMascot
-            label="Froggie AI Smart Studio Mascot"
-            className="w-56 xl:w-64 drop-shadow-[0_18px_42px_rgba(98,223,125,0.24)]"
+        <div className="relative z-10 flex flex-col items-center text-center max-w-md mx-auto my-auto py-6 gap-5">
+          <img
+            src="/auth-frog.png"
+            alt="Froggie AI Smart Studio Mascot"
+            width={607}
+            height={1080}
+            className="w-64 xl:w-72 2xl:w-80 max-h-[60vh] h-auto object-contain drop-shadow-[0_24px_44px_rgba(98,223,125,0.32)] select-none"
           />
 
-          <div className="flex flex-col gap-2">
-            <h2 className="font-display text-display-lg tracking-tight text-white">
-              Build resumes that <span className="text-dark-primary">stand out.</span>
-            </h2>
-            <p className="font-body text-body-md text-dark-on-surface-variant leading-relaxed">
-              ATS-compliant LaTeX resumes &amp; cover letters, instant JD tailoring, and proctored AI mock interviews engineered for modern hiring.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-dark-primary/12 border border-dark-primary/40 text-dark-primary font-label text-label-sm">
-              <span className="w-1.5 h-1.5 rounded-full bg-dark-primary" aria-hidden="true" />
-              ATS Parameter Ready
-            </span>
-            <span className="px-3 py-1 rounded-full bg-white/5 border border-white/15 text-dark-on-surface font-label text-label-sm">
-              AI LaTeX Studio
-            </span>
-            <span className="px-3 py-1 rounded-full bg-white/5 border border-white/15 text-dark-on-surface font-label text-label-sm">
-              AI Mock Interviewer
-            </span>
-          </div>
+          <h2 className="font-display text-display-lg tracking-tight text-white">
+            Build resumes that <span className="text-dark-primary">stand out.</span>
+          </h2>
         </div>
 
         <div className="relative z-10 pt-4 border-t border-white/10 flex items-center justify-between text-[12px] font-label text-dark-on-surface-variant">
@@ -84,18 +68,18 @@ export function AuthCardShell({
         {/* Top Utility Header */}
         <div className="flex items-center justify-between lg:justify-end gap-3 px-5 sm:px-8 pt-5">
           <div className="lg:hidden">
-            <FroggieLogo compact />
+            <FroggieLogo to="/" compact />
           </div>
 
           <div className="flex items-center gap-2">
             <Link
-              to="/resume"
+              to="/"
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-label-md font-label text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-primary dark:hover:text-dark-primary hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container transition-colors"
             >
               <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
                 arrow_back
               </span>
-              <span>Studio</span>
+              <span>Home</span>
             </Link>
             <Button
               variant="icon"
@@ -118,7 +102,13 @@ export function AuthCardShell({
                   {subtitle}
                 </p>
               </div>
-              <FrogMascot className="w-20 shrink-0 lg:hidden" />
+              <img
+                src="/auth-frog.png"
+                alt="Froggie Mascot"
+                width={607}
+                height={1080}
+                className="w-20 h-auto object-contain shrink-0 lg:hidden select-none"
+              />
             </div>
 
             {activeTab && (

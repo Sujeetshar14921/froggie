@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Button } from '../components/common/Button';
 import { ErrorBoundary } from '../components/common/ErrorBoundary';
-import { DashboardSidebar } from '../components/dashboard/DashboardSidebar';
+import { WorkspaceShell } from '../components/layout/WorkspaceShell';
 import { TemplatesGallery } from '../components/templates/TemplatesGallery';
 import { DEFAULT_RESUME_ID } from '../constants/initialResume';
 import { resolveTemplateDocumentKind } from '../constants/templates';
@@ -42,7 +43,6 @@ export function TemplatesPage() {
     useCreateResumeFromServerTemplateMutation();
   const [saveResume, { isLoading: isSaving }] = useSaveResumeMutation();
 
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [customTitle, setCustomTitle] = useState('');
 
   useEffect(() => {
@@ -54,10 +54,6 @@ export function TemplatesPage() {
     [savedResumes, present],
   );
   const activeDoc = allResumes[0] ?? present;
-  const latexResumesCount = useMemo(
-    () => allResumes.filter((r) => (r.files?.length ?? 0) > 0).length,
-    [allResumes],
-  );
 
   const handleQuickNewBlank = async () => {
     const firstName = (user?.name ?? 'User').split(' ')[0] || 'Resume';
@@ -135,55 +131,39 @@ export function TemplatesPage() {
 
   return (
     <ErrorBoundary variant="page" title="Templates page error">
-      <div className="flex-1 flex min-h-0 bg-light-surface dark:bg-dark-surface">
-        <DashboardSidebar
-          activeTab="all"
-          totalResumes={allResumes.length}
-          latexResumesCount={latexResumesCount}
-          activeResumeId={activeDoc.id || DEFAULT_RESUME_ID}
-          onCreateNew={() => void handleQuickNewBlank()}
-          isCreating={isCreating}
-          mobileOpen={mobileSidebarOpen}
-          onCloseMobile={() => setMobileSidebarOpen(false)}
-        />
-
-        <main className="flex-1 min-w-0 max-w-7xl w-full mx-auto px-gutter-md lg:px-gutter-xl py-gutter-lg flex flex-col gap-gutter-lg">
+      <WorkspaceShell activeResumeId={activeDoc.id || DEFAULT_RESUME_ID}>
+        <main className="flex-1 min-w-0 w-full flex flex-col gap-gutter-lg">
           <header className="flex flex-wrap items-center justify-between gap-gutter-md">
-            <div className="flex items-start gap-3">
-              <button
-                type="button"
-                aria-label="Open workspace sidebar"
-                onClick={() => setMobileSidebarOpen(true)}
-                className="lg:hidden mt-1 px-2.5 py-2 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container inline-flex items-center gap-1.5 font-label text-label-md shrink-0"
-              >
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                  dock_to_right
-                </span>
-                <span>Menu</span>
-              </button>
-
-              <div>
-                <h1 className="font-headline text-headline-md lg:text-headline-lg text-light-on-surface dark:text-dark-on-surface">
-                  Templates Gallery{serverTemplates.length > 0 ? ` (${serverTemplates.length})` : ''}
-                </h1>
-                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                  Pehle yahan se Resume ya Cover Letter template choose karein — select karte hi naya project Editor me open ho jayega.
-                </p>
-              </div>
+            <div>
+              <h1 className="font-headline text-headline-md lg:text-headline-lg text-light-on-surface dark:text-dark-on-surface">
+                Templates Gallery{serverTemplates.length > 0 ? ` (${serverTemplates.length})` : ''}
+              </h1>
+              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                Pehle yahan se Resume ya Cover Letter template choose karein — select karte hi naya project Editor me open ho jayega.
+              </p>
             </div>
 
-            {serverTemplates.length > 0 ? (
-              <div className="flex items-center gap-gutter-sm">
+            <div className="flex flex-wrap items-center gap-gutter-sm">
+              {serverTemplates.length > 0 ? (
                 <input
                   type="text"
                   aria-label="Optional project title"
                   placeholder="Optional project name..."
                   value={customTitle}
                   onChange={(e) => setCustomTitle(e.target.value)}
-                  className="w-52 sm:w-64 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container px-3 py-1.5 font-body text-body-sm focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                  className="w-48 sm:w-60 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container px-3 py-1.5 font-body text-body-sm focus:border-light-primary focus:ring-1 focus:ring-light-primary"
                 />
-              </div>
-            ) : null}
+              ) : null}
+              <Button
+                variant="outline"
+                size="sm"
+                icon="add"
+                disabled={isCreating}
+                onClick={() => void handleQuickNewBlank()}
+              >
+                {isCreating ? 'Creating...' : 'Blank Resume'}
+              </Button>
+            </div>
           </header>
 
           <TemplatesGallery
@@ -195,7 +175,7 @@ export function TemplatesPage() {
             onBackToWorkspace={() => navigate('/dashboard')}
           />
         </main>
-      </div>
+      </WorkspaceShell>
     </ErrorBoundary>
   );
 }

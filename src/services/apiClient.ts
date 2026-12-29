@@ -72,6 +72,9 @@ function parseStoredBundle(raw: string | null): StoredAuthBundle | null {
             : {}),
           provider: parsed.user.provider === 'google' ? 'google' : 'email',
           role: parsed.user.role,
+          ...(parsed.user.profile && typeof parsed.user.profile === 'object'
+            ? { profile: parsed.user.profile }
+            : {}),
           preferences: parsed.user.preferences,
         },
         session: parsed.session,
@@ -184,7 +187,7 @@ async function refreshStoredSession(): Promise<StoredAuthBundle | null> {
   return refreshPromise;
 }
 
-async function getValidAccessToken(): Promise<string | null> {
+export async function getValidAccessToken(): Promise<string | null> {
   const bundle = readStoredAuthBundle();
   if (!bundle) return null;
   const nowSec = Math.floor(Date.now() / 1000);

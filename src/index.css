@@ -101,6 +101,46 @@
   }
 }
 
+@keyframes froggie-marquee {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes froggie-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.froggie-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: froggie-marquee 32s linear infinite;
+}
+
+.froggie-marquee-track:hover {
+  animation-play-state: paused;
+}
+
+.froggie-float-slow {
+  animation: froggie-float 4.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .froggie-marquee-track,
+  .froggie-float-slow {
+    animation: none;
+  }
+}
+
 @page {
   size: A4 portrait;
   margin: 0;

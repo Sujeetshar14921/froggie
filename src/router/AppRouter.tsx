@@ -4,7 +4,12 @@ import { Button } from '../components/common/Button';
 import { MinimalSpinnerFallback } from '../components/common/LoadingOverlay';
 import { AppLayout } from '../components/layout/AppLayout';
 import { NotFoundPage } from '../pages/NotFoundPage';
+import { readStoredAuthBundle } from '../services/apiClient';
 import { useAppSelector } from '../store';
+
+const LazyHomePage = lazy(() =>
+  import('../pages/HomePage').then((m) => ({ default: m.HomePage })),
+);
 
 const LazyDashboardPage = lazy(() =>
   import('../pages/DashboardPage').then((m) => ({ default: m.DashboardPage })),
@@ -52,9 +57,11 @@ const LazyAuthCallbackPage = lazy(() =>
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);
+  const user = useAppSelector((state) => state.auth.user);
   const location = useLocation();
+  const hasSessionToken = Boolean(readStoredAuthBundle()?.session.accessToken);
 
-  if (!isAuthenticated) {
+  if (!isAuthenticated || !user || !hasSessionToken) {
     const redirect = encodeURIComponent(location.pathname + location.search);
     return <Navigate to={`/login?redirect=${redirect}`} replace />;
   }
@@ -109,7 +116,7 @@ function RootRedirect() {
     return <Navigate to={`/auth/callback${searchStr}${hashStr}`} replace />;
   }
 
-  return <Navigate to="/dashboard" replace />;
+  return withSuspense(<LazyHomePage />);
 }
 
 const router = createBrowserRouter([
@@ -164,11 +171,19 @@ const router = createBrowserRouter([
       },
       {
         path: 'resume',
-        element: withSuspense(<LazyResumeEditorPage />),
+        element: withSuspense(
+          <RequireAuth>
+            <LazyResumeEditorPage />
+          </RequireAuth>,
+        ),
       },
       {
         path: 'templates',
-        element: withSuspense(<LazyTemplatesPage />),
+        element: withSuspense(
+          <RequireAuth>
+            <LazyTemplatesPage />
+          </RequireAuth>,
+        ),
       },
       {
         path: 'login',

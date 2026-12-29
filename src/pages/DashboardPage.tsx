@@ -6,10 +6,7 @@ import { UserAvatar } from '../components/common/UserAvatar';
 import { DashboardGrowthPanel } from '../components/dashboard/DashboardGrowthPanel';
 import { DashboardResumeCard } from '../components/dashboard/DashboardResumeCard';
 import { DeleteProjectModal } from '../components/dashboard/DeleteProjectModal';
-import {
-  type DashboardFilterTab,
-  DashboardSidebar,
-} from '../components/dashboard/DashboardSidebar';
+import { WorkspaceShell } from '../components/layout/WorkspaceShell';
 import { DEFAULT_RESUME_ID } from '../constants/initialResume';
 import { useAppDispatch, useAppSelector } from '../store';
 import {
@@ -24,15 +21,16 @@ import {
 } from '../store/api/resumeApi';
 import { setIsEditingInputs, setSelectedResumeId } from '../store/slices/atsSlice';
 import { resetFileTabs, setFolderExpanded, showToast } from '../store/slices/editorUiSlice';
-import {
-  loadImportedZipProject,
-} from '../store/slices/resumeHistorySlice';
+import { loadImportedZipProject } from '../store/slices/resumeHistorySlice';
 import type { ResumeDocument } from '../types/resume';
+import { cn } from '../utils/cn';
 import { generateLatexFromResume } from '../utils/latexGenerator';
 import {
   DEFAULT_ENTRY_FILE,
   resolveProjectSource,
 } from '../utils/latexProject';
+
+type DashboardFilterTab = 'all' | 'recent' | 'latex';
 
 export function DashboardPage() {
   const dispatch = useAppDispatch();
@@ -50,6 +48,7 @@ export function DashboardPage() {
   const [duplicateResume] = useDuplicateResumeMutation();
   const [deleteResume] = useDeleteResumeMutation();
   const [exportResume] = useExportResumeMutation();
+  const headerZipRef = useRef<HTMLInputElement>(null);
   const emptyStateZipRef = useRef<HTMLInputElement>(null);
 
   const tabFromUrl = searchParams.get('tab');
@@ -58,7 +57,6 @@ export function DashboardPage() {
 
   const [sidebarTab, setSidebarTabState] = useState<DashboardFilterTab>(initialTab);
   const [searchQuery, setSearchQuery] = useState('');
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [deleteTargetDoc, setDeleteTargetDoc] = useState<ResumeDocument | null>(null);
   const [isDeletingDoc, setIsDeletingDoc] = useState(false);
 
@@ -240,58 +238,106 @@ export function DashboardPage() {
 
   return (
     <ErrorBoundary variant="page" title="Dashboard error">
-      <div className="flex-1 flex min-h-0 bg-light-surface dark:bg-dark-surface">
-        {/* Left Froggie Workspace Sidebar */}
-        <DashboardSidebar
-          activeTab={sidebarTab}
-          onSelectTab={setSidebarTab}
-          totalResumes={allResumes.length}
-          latexResumesCount={latexResumesCount}
-          activeResumeId={activeDoc.id || DEFAULT_RESUME_ID}
-          onCreateNew={() => void handleCreateNewBlank()}
-          onImportZip={(file) => void handleImportZip(file)}
-          isCreating={isCreating}
-          isImportingZip={isImportingZip}
-          mobileOpen={mobileSidebarOpen}
-          onCloseMobile={() => setMobileSidebarOpen(false)}
-        />
-
+      <WorkspaceShell activeResumeId={activeDoc.id || DEFAULT_RESUME_ID}>
         {/* Main Project Dashboard Workspace */}
-        <main className="flex-1 min-w-0 max-w-6xl w-full mx-auto px-gutter-md lg:px-gutter-xl py-gutter-lg flex flex-col gap-gutter-md">
+        <main className="flex-1 min-w-0 w-full flex flex-col gap-gutter-md">
           <header className="flex flex-wrap items-center justify-between gap-gutter-md">
-            <div className="flex items-start gap-3">
-              <button
-                type="button"
-                aria-label="Open workspace sidebar"
-                onClick={() => setMobileSidebarOpen(true)}
-                className="lg:hidden mt-1 px-2.5 py-2 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container inline-flex items-center gap-1.5 font-label text-label-md shrink-0"
-              >
-                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                  dock_to_right
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="font-headline text-headline-md lg:text-headline-lg text-light-on-surface dark:text-dark-on-surface">
+                  Dashboard
+                </h1>
+                <span className="px-2.5 py-0.5 rounded-full bg-light-secondary-container text-light-on-secondary-container dark:bg-dark-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm tabular-nums">
+                  {allResumes.length}
                 </span>
-                <span>Menu</span>
-              </button>
-
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="font-headline text-headline-md lg:text-headline-lg text-light-on-surface dark:text-dark-on-surface">
-                    {sidebarTab === 'recent'
-                      ? 'Recent Resumes'
-                      : sidebarTab === 'latex'
-                        ? 'LaTeX Projects'
-                        : 'All Resumes'}
-                  </h1>
-                  <span className="px-2.5 py-0.5 rounded-full bg-light-secondary-container text-light-on-secondary-container dark:bg-dark-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm tabular-nums">
-                    {visibleResumes.length}
-                  </span>
-                </div>
-                <div className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant flex items-center gap-2 mt-0.5">
-                  {user ? <UserAvatar user={user} size="xs" /> : null}
-                  <span>
-                    Welcome back, {user?.name ?? 'there'} — select any resume row below to open it in LaTeX Studio.
-                  </span>
-                </div>
               </div>
+              <div className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant flex items-center gap-2 mt-0.5">
+                {user ? <UserAvatar user={user} size="xs" /> : null}
+                <span>
+                  Welcome back, {user?.name ?? 'there'} — manage your resumes, track job rounds, and monitor readiness.
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={headerZipRef}
+                type="file"
+                accept=".zip,application/zip,application/x-zip-compressed"
+                className="sr-only"
+                aria-label="Import LaTeX .zip archive"
+                onChange={(e) => {
+                  const selected = e.target.files?.[0];
+                  e.target.value = '';
+                  if (selected) void handleImportZip(selected);
+                }}
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                icon="folder_zip"
+                disabled={isImportingZip}
+                onClick={() => headerZipRef.current?.click()}
+                title="Import a LaTeX .zip archive (auto-detects resume.tex or cover-letter.tex)"
+              >
+                {isImportingZip ? 'Importing .zip...' : 'Import .zip'}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                icon="add"
+                disabled={isCreating}
+                onClick={() => void handleCreateNewBlank()}
+              >
+                {isCreating ? 'Creating...' : 'New Resume'}
+              </Button>
+            </div>
+          </header>
+
+          {/* Job Application Status, AI Interview Progress & Practice Streak */}
+          <DashboardGrowthPanel
+            analytics={growthAnalytics}
+            isLoading={isLoadingAnalytics}
+            jobSummary={jobsData?.summary}
+            isLoadingJobs={isLoadingJobs}
+          />
+
+          {/* Inline Filter Tabs + Search Row */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div
+              role="tablist"
+              aria-label="Filter resume projects"
+              className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-light-outline-variant/80 dark:border-dark-outline-variant/80 bg-light-surface-container-low dark:bg-dark-surface-container p-1"
+            >
+              {(
+                [
+                  { id: 'all', label: 'All Resumes', count: allResumes.length },
+                  { id: 'recent', label: 'Recent Edits', count: null },
+                  { id: 'latex', label: 'LaTeX Projects', count: latexResumesCount },
+                ] as const
+              ).map((tab) => {
+                const active = sidebarTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setSidebarTab(tab.id)}
+                    className={cn(
+                      'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-label text-label-sm transition-colors',
+                      active
+                        ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-high text-light-primary dark:text-dark-primary font-semibold shadow-sm'
+                        : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface',
+                    )}
+                  >
+                    <span>{tab.label}</span>
+                    {tab.count !== null ? (
+                      <span className="text-[11px] opacity-80 tabular-nums">{tab.count}</span>
+                    ) : null}
+                  </button>
+                );
+              })}
             </div>
 
             <div className="relative w-full sm:w-72">
@@ -310,15 +356,7 @@ export function DashboardPage() {
                 className="w-full rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container pl-9 pr-3 py-2 font-body text-body-sm focus:border-light-primary focus:ring-1 focus:ring-light-primary"
               />
             </div>
-          </header>
-
-          {/* Job Application Status, AI Interview Progress & Practice Streak */}
-          <DashboardGrowthPanel
-            analytics={growthAnalytics}
-            isLoading={isLoadingAnalytics}
-            jobSummary={jobsData?.summary}
-            isLoadingJobs={isLoadingJobs}
-          />
+          </div>
 
           {/* Horizontal Project Rows Table */}
           <section
@@ -397,7 +435,7 @@ export function DashboardPage() {
             )}
           </section>
         </main>
-      </div>
+      </WorkspaceShell>
 
       <DeleteProjectModal
         open={Boolean(deleteTargetDoc)}

@@ -18,7 +18,7 @@ export function AppLayout() {
   const { gmailModalOpen, isAuthenticated, user } = useAppSelector((state) => state.auth);
   const { pathname } = useLocation();
   const isLockedWorkspace = pathname === '/resume' || pathname.startsWith('/resume/');
-  const hydratedAvatarForUserRef = useRef<string | null>(null);
+  const verifiedSessionForUserRef = useRef<string | null>(null);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -29,19 +29,23 @@ export function AppLayout() {
   }, [pathname]);
 
   useEffect(() => {
-    if (!isAuthenticated || !user || user.avatarUrl || hydratedAvatarForUserRef.current === user.id) {
+    if (!isAuthenticated || !user) {
+      verifiedSessionForUserRef.current = null;
       return;
     }
-    hydratedAvatarForUserRef.current = user.id;
+    if (verifiedSessionForUserRef.current === user.id) {
+      return;
+    }
+    verifiedSessionForUserRef.current = user.id;
     let cancelled = false;
     void apiFetchJson<{ user: AuthUser }>('/api/auth/me')
       .then((res) => {
-        if (!cancelled && res?.user?.avatarUrl) {
+        if (!cancelled && res?.user) {
           dispatch(setAuthenticatedUser(res.user));
         }
       })
       .catch(() => {
-        // Ignore network/offline errors cleanly
+        // 401 errors trigger automatic sign-out via apiClient; ignore transient offline errors
       });
     return () => {
       cancelled = true;

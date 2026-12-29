@@ -105,3 +105,31 @@ export function getInterviewLanguageMeta(code: string): InterviewLanguageMeta {
     INTERVIEW_LANGUAGES[0]
   );
 }
+
+export const AI_LANGUAGE_STORAGE_KEY = 'froggie_ai_language_v1';
+
+export function isValidAiLanguageCode(raw: unknown): raw is InterviewerLangCode {
+  return (
+    typeof raw === 'string' &&
+    INTERVIEW_LANGUAGES.some((item) => item.code === raw)
+  );
+}
+
+export function getSavedAiLanguage(prefLang?: unknown): InterviewerLangCode {
+  if (isValidAiLanguageCode(prefLang)) return prefLang;
+  try {
+    const stored = localStorage.getItem(AI_LANGUAGE_STORAGE_KEY);
+    if (isValidAiLanguageCode(stored)) return stored;
+  } catch {
+    // Ignore storage read errors
+  }
+  return 'en-IN';
+}
+
+export function saveAiLanguageLocally(code: InterviewerLangCode): void {
+  try {
+    localStorage.setItem(AI_LANGUAGE_STORAGE_KEY, code);
+  } catch {
+    // Ignore storage write errors
+  }
+}
