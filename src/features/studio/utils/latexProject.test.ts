@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { resolveBuiltInTemplateDocumentKind } from './documentKind';
 import {
   insertInputIntoMain,
   normalizeProjectPath,
@@ -41,5 +42,33 @@ describe('latexProject utilities', () => {
     expect(updateIncludeGraphicsInLatex(tex, 'assets/photo.png', 'assets/avatar.jpg')).toBe(
       '\\includegraphics[width=2cm]{assets/avatar.jpg}',
     );
+  });
+
+  it('infers documentKind for directly DB-inserted templates across plural categories and TeX macros', () => {
+    expect(
+      resolveBuiltInTemplateDocumentKind({
+        id: 'my-book-1',
+        category: 'Books',
+        documentKind: 'resume',
+        entryFile: 'main.tex',
+      }),
+    ).toBe('book');
+
+    expect(
+      resolveBuiltInTemplateDocumentKind({
+        id: 'custom-slides',
+        category: 'Engineering',
+        documentKind: 'resume',
+        texSource: '\\documentclass{beamer}\\begin{document}\\begin{frame}Slide\\end{frame}\\end{document}',
+      }),
+    ).toBe('presentation');
+
+    expect(
+      resolveBuiltInTemplateDocumentKind({
+        id: 'award-2026',
+        category: 'Certificates',
+        documentKind: 'document',
+      }),
+    ).toBe('certificate');
   });
 });

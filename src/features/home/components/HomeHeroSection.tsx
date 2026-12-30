@@ -76,12 +76,12 @@ export function HomeHeroSection({ isAuthenticated }: HomeHeroSectionProps) {
                 Tectonic
               </div>
               <div className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Real A4 PDF Engine
+                Real Tex Engine
               </div>
             </div>
             <div className="px-4">
               <div className="font-display text-headline-md font-bold text-light-on-surface dark:text-dark-on-surface">
-                30+
+                90 +
               </div>
               <div className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
                 Curated Layouts

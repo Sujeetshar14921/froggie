@@ -39,7 +39,7 @@ export function DashboardHeader({
         <div className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant flex items-center gap-2 mt-0.5">
           {user ? <UserAvatar user={user} size="xs" /> : null}
           <span>
-            Welcome back, {user?.name ?? 'there'} — manage your resumes, track job rounds, and monitor readiness.
+            Welcome back, {user?.name ?? 'there'} — manage your LaTeX documents, track job rounds, and monitor readiness.
           </span>
         </div>
       </div>
@@ -63,7 +63,7 @@ export function DashboardHeader({
           icon="folder_zip"
           disabled={isImportingZip}
           onClick={() => headerZipRef.current?.click()}
-          title="Import a LaTeX .zip archive (auto-detects resume.tex or cover-letter.tex)"
+          title="Import a LaTeX .zip archive (prefers main.tex or auto-detects entry .tex)"
         >
           {isImportingZip ? 'Importing .zip...' : 'Import .zip'}
         </Button>
@@ -74,7 +74,7 @@ export function DashboardHeader({
           disabled={isCreating}
           onClick={onCreateNew}
         >
-          {isCreating ? 'Creating...' : 'New Resume'}
+          {isCreating ? 'Creating...' : 'New Document'}
         </Button>
       </div>
     </header>

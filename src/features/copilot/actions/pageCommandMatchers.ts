@@ -313,6 +313,42 @@ export function matchPageFeatureCommand(params: {
   }
 
   // --- E. Templates Gallery Automation ---
+  if (/\b(?:research\s*paper|journal)\s+templates?\b/i.test(lower)) {
+    navigate('/templates?kind=research-paper');
+    emitPageCommand({ scope: 'templates', action: 'set_kind', kind: 'research-paper' });
+    return {
+      reply: 'Opened Research Paper Templates!',
+      spokenReply: 'Opened Research Paper Templates.',
+      actions: [{ type: 'navigate', route: '/templates?kind=research-paper', label: 'Research Paper Templates' }],
+    };
+  }
+  if (/\bbooks?\s+templates?\b/i.test(lower)) {
+    navigate('/templates?kind=book');
+    emitPageCommand({ scope: 'templates', action: 'set_kind', kind: 'book' });
+    return {
+      reply: 'Opened Book Templates!',
+      spokenReply: 'Opened Book Templates.',
+      actions: [{ type: 'navigate', route: '/templates?kind=book', label: 'Book Templates' }],
+    };
+  }
+  if (/\bacademic(?:\s+documents?)?\s+templates?\b/i.test(lower)) {
+    navigate('/templates?kind=academic');
+    emitPageCommand({ scope: 'templates', action: 'set_kind', kind: 'academic' });
+    return {
+      reply: 'Opened Academic Document Templates!',
+      spokenReply: 'Opened Academic Document Templates.',
+      actions: [{ type: 'navigate', route: '/templates?kind=academic', label: 'Academic Document Templates' }],
+    };
+  }
+  if (/\b(?:presentations?|slides?|decks?)\s+templates?\b/i.test(lower)) {
+    navigate('/templates?kind=presentation');
+    emitPageCommand({ scope: 'templates', action: 'set_kind', kind: 'presentation' });
+    return {
+      reply: 'Opened Presentation Templates!',
+      spokenReply: 'Opened Presentation Templates.',
+      actions: [{ type: 'navigate', route: '/templates?kind=presentation', label: 'Presentation Templates' }],
+    };
+  }
   if (/\bcover\s+letter\s+templates?\b/i.test(lower)) {
     navigate('/templates?kind=cover-letter');
     emitPageCommand({ scope: 'templates', action: 'set_kind', kind: 'cover-letter' });
@@ -320,6 +356,15 @@ export function matchPageFeatureCommand(params: {
       reply: 'Opened Cover Letter Templates!',
       spokenReply: 'Opened Cover Letter Templates.',
       actions: [{ type: 'navigate', route: '/templates?kind=cover-letter', label: 'Cover Letter Templates' }],
+    };
+  }
+  if (/\b(?:certificates?|awards?|diplomas?)\s+templates?\b/i.test(lower)) {
+    navigate('/templates?kind=certificate');
+    emitPageCommand({ scope: 'templates', action: 'set_kind', kind: 'certificate' });
+    return {
+      reply: 'Opened Certificate Templates!',
+      spokenReply: 'Opened Certificate Templates.',
+      actions: [{ type: 'navigate', route: '/templates?kind=certificate', label: 'Certificate Templates' }],
     };
   }
   if (/\bresume\s+templates?\b/i.test(lower)) {
@@ -343,8 +388,16 @@ export function matchPageFeatureCommand(params: {
   }
 
   // --- F. Dashboard Project Library Automation ---
-  if (/\b(create|add|new)\s+(?:a\s+)?(?:blank\s+)?resume\b|\bnew\s+resume\s+banao\b/i.test(lower)) {
-    return sendToPage('/dashboard', { scope: 'dashboard', action: 'create_blank' }, 'Creating a fresh resume project now!');
+  if (
+    /\b(create|add|new|open)\s+(?:a\s+)?(?:blank\s+)?(?:document|project|main\.?tex|latex\s+file|resume)\b|\bnew\s+(?:resume|document|project)\s+banao\b/i.test(
+      lower,
+    )
+  ) {
+    return sendToPage(
+      '/dashboard',
+      { scope: 'dashboard', action: 'create_blank' },
+      'Creating a blank main.tex project now!',
+    );
   }
   if (/\bshow\s+recent\s+(?:resumes?|edits?|projects?)\b/i.test(lower)) {
     return sendToPage('/dashboard?tab=recent', { scope: 'dashboard', action: 'set_filter_tab', tab: 'recent' }, 'Showing Recent Edits!');

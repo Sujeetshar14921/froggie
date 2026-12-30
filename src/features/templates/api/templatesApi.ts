@@ -7,12 +7,13 @@ export const templatesApi = baseApi.injectEndpoints({
     listServerTemplates: builder.query<ServerTemplateItem[], void>({
       async queryFn() {
         try {
-          const data = await fetchServerTemplates();
+          const data = await fetchServerTemplates(true);
           return { data };
         } catch (err) {
           return { error: normalizeApiError(err, 'Unable to load templates from server.') };
         }
       },
+      keepUnusedDataFor: 15,
       providesTags: ['ServerTemplates'],
     }),
   }),

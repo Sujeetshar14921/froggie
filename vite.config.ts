@@ -12,7 +12,6 @@ export default defineConfig({
     proxy: {
       '/api': 'http://localhost:4000',
       '/ai': 'http://localhost:4000',
-      '/templates': 'http://localhost:4000',
       '/admin': 'http://localhost:4000',
       '/health': 'http://localhost:4000',
     },

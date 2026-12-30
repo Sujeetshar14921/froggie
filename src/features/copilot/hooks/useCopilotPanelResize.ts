@@ -7,7 +7,15 @@ export interface CopilotPanelSize {
   height: number;
 }
 
-export type CopilotResizeAxis = 'left' | 'top' | 'top-left';
+export type CopilotResizeAxis =
+  | 'left'
+  | 'right'
+  | 'top'
+  | 'bottom'
+  | 'top-left'
+  | 'top-right'
+  | 'bottom-left'
+  | 'bottom-right';
 
 export const DEFAULT_COPILOT_PANEL_SIZE: CopilotPanelSize = { width: 410, height: 640 };
 export const MIN_COPILOT_PANEL_SIZE: CopilotPanelSize = { width: 340, height: 380 };
@@ -94,7 +102,13 @@ export function useCopilotPanelResize() {
     const startY = event.clientY;
     const initial = sizeRef.current;
     const cursor =
-      axis === 'left' ? 'ew-resize' : axis === 'top' ? 'ns-resize' : 'nwse-resize';
+      axis === 'left' || axis === 'right'
+        ? 'ew-resize'
+        : axis === 'top' || axis === 'bottom'
+          ? 'ns-resize'
+          : axis === 'top-left' || axis === 'bottom-right'
+            ? 'nwse-resize'
+            : 'nesw-resize';
 
     const prevUserSelect = document.body.style.userSelect;
     const prevCursor = document.body.style.cursor;
@@ -103,8 +117,18 @@ export function useCopilotPanelResize() {
     setIsResizing(true);
 
     const onPointerMove = (moveEvent: PointerEvent) => {
-      const deltaW = axis === 'left' || axis === 'top-left' ? startX - moveEvent.clientX : 0;
-      const deltaH = axis === 'top' || axis === 'top-left' ? startY - moveEvent.clientY : 0;
+      const deltaW =
+        axis === 'left' || axis === 'top-left' || axis === 'bottom-left'
+          ? startX - moveEvent.clientX
+          : axis === 'right' || axis === 'top-right' || axis === 'bottom-right'
+            ? moveEvent.clientX - startX
+            : 0;
+      const deltaH =
+        axis === 'top' || axis === 'top-left' || axis === 'top-right'
+          ? startY - moveEvent.clientY
+          : axis === 'bottom' || axis === 'bottom-left' || axis === 'bottom-right'
+            ? moveEvent.clientY - startY
+            : 0;
       const next = clampCopilotPanelSize(
         { width: initial.width + deltaW, height: initial.height + deltaH },
         getViewportBounds(),

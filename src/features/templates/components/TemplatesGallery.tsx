@@ -1,15 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  getTemplateAspectClass,
   getTemplateMeta,
   resolveTemplateDocumentKind,
+  TEMPLATE_CATEGORIES,
 } from '@/features/templates/constants/templates';
 import type { DocumentKind, ServerTemplateItem } from '@/features/studio/types/resume';
 import { cn } from '@/shared/utils/cn';
 import { TemplateThumbnail } from './TemplateThumbnail';
 
+export type TemplateFilterTab = 'all' | DocumentKind;
+
 export interface TemplatesGalleryProps {
   templates: ServerTemplateItem[];
-  initialKind?: DocumentKind;
+  initialKind?: TemplateFilterTab;
+  onKindChange?: (kind: TemplateFilterTab) => void;
   isLoading?: boolean;
   isSubmitting?: boolean;
   onSelectTemplate: (template: ServerTemplateItem) => void;
@@ -32,35 +37,70 @@ function classifyTemplateLayout(tpl: ServerTemplateItem) {
 }
 
 /**
- * Displays Resume Templates and Cover Letter Templates for starting a fresh project.
+ * Displays Resume, Cover Letter, Research Paper, Book, Academic Document, and Presentation
+ * LaTeX templates with full-page Tectonic PDF previews.
  */
 export function TemplatesGallery({
   templates,
-  initialKind = 'resume',
+  initialKind = 'all',
+  onKindChange,
   isLoading = false,
   isSubmitting = false,
   onSelectTemplate,
   onBackToWorkspace,
 }: TemplatesGalleryProps) {
-  const [selectedKind, setSelectedKind] = useState<DocumentKind>(initialKind);
+  const [selectedKind, setSelectedKind] = useState<TemplateFilterTab>(initialKind);
 
   useEffect(() => {
     setSelectedKind(initialKind);
   }, [initialKind]);
 
-  const [resumeTemplates, coverLetterTemplates] = useMemo(() => {
-    const resume: ServerTemplateItem[] = [];
-    const cover: ServerTemplateItem[] = [];
-    for (const tpl of templates) {
-      (resolveTemplateDocumentKind(tpl) === 'cover-letter' ? cover : resume).push(tpl);
+  const templatesByKind = useMemo(() => {
+    const grouped = new Map<DocumentKind, ServerTemplateItem[]>();
+    for (const cat of TEMPLATE_CATEGORIES) {
+      grouped.set(cat.kind, []);
     }
-    return [resume, cover];
+    for (const tpl of templates) {
+      const k = resolveTemplateDocumentKind(tpl);
+      const bucket = grouped.get(k);
+      if (bucket) {
+        bucket.push(tpl);
+      } else {
+        grouped.get('resume')?.push(tpl);
+      }
+    }
+    return grouped;
   }, [templates]);
-  const visibleTemplates = selectedKind === 'cover-letter' ? coverLetterTemplates : resumeTemplates;
+
+  const activeCategory =
+    selectedKind === 'all'
+      ? {
+          kind: 'all' as const,
+          label: 'All Templates',
+          badge: 'Document',
+          icon: 'apps',
+          aspect: 'portrait' as const,
+          description: 'Every published real LaTeX template loaded directly from your database.',
+        }
+      : TEMPLATE_CATEGORIES.find((c) => c.kind === selectedKind) ?? TEMPLATE_CATEGORIES[0];
+
+  const visibleTemplates =
+    selectedKind === 'all'
+      ? templates
+      : templatesByKind.get(activeCategory.kind) ?? [];
+
+  const handleSelectTab = (kind: TemplateFilterTab) => {
+    setSelectedKind(kind);
+    onKindChange?.(kind);
+  };
 
   if (isLoading) {
     return (
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6" aria-busy="true" aria-label="Loading templates">
+      <div
+        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6"
+        aria-busy="true"
+        aria-label="Loading templates"
+      >
         {[0, 1, 2, 3, 4, 5].map((idx) => (
           <div key={idx} className="space-y-2.5 animate-pulse">
             <div className="aspect-[210/297] w-full rounded-lg bg-light-surface-container-high dark:bg-dark-surface-container-high border border-light-outline-variant/40 dark:border-dark-outline-variant/40" />
@@ -86,7 +126,7 @@ export function TemplatesGallery({
           No templates uploaded on server yet
         </h2>
         <p className="mt-2 max-w-md font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-          Templates appear here automatically once `.tex` bundles and preview thumbnails are uploaded to the backend server.
+          Templates appear here automatically once `.tex` bundles and preview thumbnails are loaded from the backend server.
         </p>
         {onBackToWorkspace ? (
           <button
@@ -106,111 +146,159 @@ export function TemplatesGallery({
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-1 border-b border-light-outline-variant/60 dark:border-dark-outline-variant/60">
+      <div className="space-y-2.5 pb-3 border-b border-light-outline-variant/60 dark:border-dark-outline-variant/60">
         <div
           role="tablist"
-          aria-label="Template document type"
-          className="inline-flex items-center gap-1.5 rounded-xl bg-light-surface-container dark:bg-dark-surface-container p-1 border border-light-outline-variant/60 dark:border-dark-outline-variant/60"
+          aria-label="Template document categories"
+          className="flex flex-wrap items-center gap-1.5 rounded-xl bg-light-surface-container dark:bg-dark-surface-container p-1.5 border border-light-outline-variant/60 dark:border-dark-outline-variant/60"
         >
           <button
             type="button"
             role="tab"
-            aria-selected={selectedKind === 'resume'}
-            onClick={() => setSelectedKind('resume')}
+            aria-selected={selectedKind === 'all'}
+            onClick={() => handleSelectTab('all')}
             className={cn(
-              'inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg font-label text-label-md font-medium transition-colors',
-              selectedKind === 'resume'
+              'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-label text-label-md font-medium transition-colors',
+              selectedKind === 'all'
                 ? 'bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary shadow-sm'
-                : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface',
+                : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low/70 dark:hover:bg-dark-surface-container-low/70',
             )}
           >
             <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
-              description
+              apps
             </span>
-            <span>Resume Templates ({resumeTemplates.length})</span>
+            <span>All ({templates.length})</span>
           </button>
+          {TEMPLATE_CATEGORIES.map((cat) => {
+            const count = templatesByKind.get(cat.kind)?.length ?? 0;
+            const active = selectedKind === cat.kind;
+            return (
+              <button
+                key={cat.kind}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => handleSelectTab(cat.kind)}
+                className={cn(
+                  'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-label text-label-md font-medium transition-colors',
+                  active
+                    ? 'bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary shadow-sm'
+                    : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low/70 dark:hover:bg-dark-surface-container-low/70',
+                )}
+              >
+                <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
+                  {cat.icon}
+                </span>
+                <span>
+                  {cat.label} ({count})
+                </span>
+              </button>
+            );
+          })}
+        </div>
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={selectedKind === 'cover-letter'}
-            onClick={() => setSelectedKind('cover-letter')}
-            className={cn(
-              'inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg font-label text-label-md font-medium transition-colors',
-              selectedKind === 'cover-letter'
-                ? 'bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary shadow-sm'
-                : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface',
-            )}
-          >
-            <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
-              mail
+        <div className="flex flex-wrap items-center justify-between gap-2 px-0.5 text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className="material-symbols-outlined text-[17px] text-light-primary dark:text-dark-primary shrink-0"
+              aria-hidden="true"
+            >
+              {activeCategory.icon}
             </span>
-            <span>Cover Letter Templates ({coverLetterTemplates.length})</span>
-          </button>
+            <p className="truncate">{activeCategory.description}</p>
+          </div>
+          <span className="font-label text-label-sm shrink-0">
+            Showing {visibleTemplates.length} {activeCategory.label.toLowerCase()}
+          </span>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-8">
-        {visibleTemplates.map((tpl) => {
-          const fileCount = tpl.files?.length ? tpl.files.length : 1;
-          const layout = classifyTemplateLayout(tpl);
+      {visibleTemplates.length === 0 ? (
+        <div className="py-12 px-6 text-center rounded-xl border border-dashed border-light-outline-variant dark:border-dark-outline-variant">
+          <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+            No {activeCategory.label.toLowerCase()} templates found yet. Refreshing backend cache or switch another category tab above.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 items-start gap-x-6 gap-y-8">
+          {visibleTemplates.map((tpl) => {
+            const fileCount = tpl.files?.length ? tpl.files.length : 1;
+            const layout = classifyTemplateLayout(tpl);
+            const tplCategory = TEMPLATE_CATEGORIES.find((c) => c.kind === layout.kind);
+            const badgeText = tplCategory?.badge ?? activeCategory.badge;
+            const cardAspectClass = getTemplateAspectClass(tpl);
 
-          return (
-            <div key={tpl.id} className="group flex flex-col">
-              <button
-                type="button"
-                disabled={isSubmitting}
-                onClick={() => onSelectTemplate(tpl)}
-                className="relative aspect-[210/297] w-full overflow-hidden rounded-lg bg-white text-left shadow-sm transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary disabled:opacity-60 border border-light-outline-variant/60 dark:border-dark-outline-variant/50 hover:shadow-lg hover:-translate-y-0.5"
-                aria-label={`Use ${tpl.name} template`}
-              >
-                <TemplateThumbnail tpl={tpl} />
-
-                <div className="pointer-events-none absolute inset-0 flex items-end justify-center bg-gradient-to-t from-black/55 via-black/10 to-transparent p-4 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 font-label text-label-md font-medium text-slate-900 shadow-md">
-                    <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                      auto_awesome
-                    </span>
-                    {isSubmitting ? 'Creating...' : 'Use Template'}
-                  </span>
-                </div>
-              </button>
-
-              <div className="mt-2.5 flex items-center justify-between gap-2 px-0.5">
-                <span className="truncate font-label text-label-lg font-medium text-light-on-surface dark:text-dark-on-surface">
-                  {tpl.name}
-                </span>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {tpl.supportsPhoto ? (
-                    <span className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 bg-light-secondary-container/70 dark:bg-dark-secondary-container/60 font-label text-[10px] text-light-on-secondary-container dark:text-dark-on-secondary-container">
-                      <span className="material-symbols-outlined text-[12px]" aria-hidden="true">
-                        photo_camera
-                      </span>
-                      Photo
-                    </span>
-                  ) : layout.isColored ? (
-                    <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 border border-light-outline-variant/60 dark:border-dark-outline-variant/60 font-label text-[10px]">
-                      <span
-                        className="w-2 h-2 rounded-full"
-                        style={{ backgroundColor: layout.accent }}
-                        aria-hidden="true"
-                      />
-                      Color
-                    </span>
-                  ) : (
-                    <span className="rounded px-1.5 py-0.5 bg-light-surface-container dark:bg-dark-surface-container font-label text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                      Simple
-                    </span>
+            return (
+              <div key={tpl.id} className="group flex flex-col">
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={() => onSelectTemplate(tpl)}
+                  className={cn(
+                    'relative w-full overflow-hidden rounded-lg bg-white text-left shadow-sm transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary disabled:opacity-60 border border-light-outline-variant/60 dark:border-dark-outline-variant/50 hover:shadow-lg hover:-translate-y-0.5',
+                    cardAspectClass,
                   )}
-                  <span className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    {fileCount === 1 ? '.tex' : `${fileCount} files`}
-                  </span>
+                  aria-label={`Use ${tpl.name} template`}
+                >
+                  <TemplateThumbnail tpl={tpl} />
+
+                  <div className="pointer-events-none absolute inset-0 flex items-end justify-center bg-gradient-to-t from-black/60 via-black/15 to-transparent p-4 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 font-label text-label-md font-medium text-slate-900 shadow-md">
+                      <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                        auto_awesome
+                      </span>
+                      {isSubmitting ? 'Creating...' : 'Use Template'}
+                    </span>
+                  </div>
+                </button>
+
+                <div className="mt-2.5 flex items-center justify-between gap-2 px-0.5">
+                  <div className="min-w-0">
+                    <div className="truncate font-label text-label-lg font-medium text-light-on-surface dark:text-dark-on-surface">
+                      {tpl.name}
+                    </div>
+                    {tpl.description ? (
+                      <p className="truncate font-body text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        {tpl.description}
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {tpl.supportsPhoto ? (
+                      <span className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 bg-light-secondary-container/70 dark:bg-dark-secondary-container/60 font-label text-[10px] text-light-on-secondary-container dark:text-dark-on-secondary-container">
+                        <span className="material-symbols-outlined text-[12px]" aria-hidden="true">
+                          photo_camera
+                        </span>
+                        Photo
+                      </span>
+                    ) : layout.isColored ? (
+                      <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 border border-light-outline-variant/60 dark:border-dark-outline-variant/60 font-label text-[10px]">
+                        <span
+                          className="w-2 h-2 rounded-full"
+                          style={{ backgroundColor: layout.accent }}
+                          aria-hidden="true"
+                        />
+                        {badgeText === 'Resume' || badgeText === 'Cover Letter'
+                          ? 'Color'
+                          : badgeText}
+                      </span>
+                    ) : (
+                      <span className="rounded px-1.5 py-0.5 bg-light-surface-container dark:bg-dark-surface-container font-label text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                        {badgeText === 'Resume' || badgeText === 'Cover Letter'
+                          ? 'Simple'
+                          : badgeText}
+                      </span>
+                    )}
+                    <span className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      {fileCount === 1 ? '.tex' : `${fileCount} files`}
+                    </span>
+                  </div>
                 </div>
               </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

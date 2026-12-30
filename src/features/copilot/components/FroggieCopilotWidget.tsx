@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '@/app/store';
+import { STORAGE_KEYS } from '@/shared/constants/storageKeys';
+import { useFloatingDragPosition } from '@/shared/hooks/useFloatingDragPosition';
 import {
   getCountryMeta,
   getInterviewLanguageMeta,
@@ -108,6 +110,12 @@ export function FroggieCopilotWidget() {
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const panelResize = useCopilotPanelResize();
+  const widgetDrag = useFloatingDragPosition({
+    anchor: 'bottom-right',
+    storageKey: STORAGE_KEYS.copilotWidgetPos,
+    margin: 12,
+    snapToHorizontalEdge: true,
+  });
 
   const hideOnRoute = PUBLIC_HIDE_ROUTES.has(pathname);
 
@@ -343,12 +351,40 @@ export function FroggieCopilotWidget() {
     }
   };
 
+  useLayoutEffect(() => {
+    widgetDrag.reclampToViewport();
+  }, [
+    copilot.isOpen,
+    panelResize.size.width,
+    panelResize.size.height,
+    widgetDrag.reclampToViewport,
+  ]);
+
   if (!isAuthenticated || !user || hideOnRoute) {
     return null;
   }
 
+  const horizontalHandle = widgetDrag.side === 'right' ? 'left' : 'right';
+  const verticalHandle = widgetDrag.verticalAnchor === 'bottom' ? 'top' : 'bottom';
+  const cornerHandle = `${verticalHandle}-${horizontalHandle}` as
+    | 'top-left'
+    | 'top-right'
+    | 'bottom-left'
+    | 'bottom-right';
+
   return (
-    <div className="fixed bottom-4 right-4 z-50 flex flex-col items-end gap-2 print:hidden">
+    <div
+      ref={widgetDrag.containerRef}
+      style={widgetDrag.style}
+      onClickCapture={widgetDrag.suppressClickIfDragged}
+      className={cn(
+        'fixed bottom-4 right-4 z-50 flex gap-2.5 print:hidden',
+        widgetDrag.side === 'left' ? 'items-start' : 'items-end',
+        widgetDrag.verticalAnchor === 'top' ? 'flex-col-reverse' : 'flex-col',
+        !widgetDrag.isDragging && 'transition-[left,right,top,bottom] duration-200 ease-out',
+        widgetDrag.isDragging && 'select-none',
+      )}
+    >
       {copilot.isOpen ? (
         <section
           aria-label="Froggie AI Copilot"
@@ -361,14 +397,21 @@ export function FroggieCopilotWidget() {
             !panelResize.isResizing && 'transition-[width,height] duration-150 ease-out',
           )}
         >
-          {/* Stretch / Resize Drag Handles (Top-Left, Left Edge, Top Edge) */}
+          {/* Stretch / Resize Drag Handles (adapt to whichever screen side Copilot is snapped to) */}
           <div
             role="separator"
             aria-label="Drag corner to resize Froggie Copilot panel"
-            title="Drag diagonally to resize (double-click to reset)"
-            onPointerDown={(e) => panelResize.startResize('top-left', e)}
+            title="Drag corner to resize (double-click to reset)"
+            onPointerDown={(e) => panelResize.startResize(cornerHandle, e)}
             onDoubleClick={panelResize.resetSize}
-            className="group/corner absolute top-0 left-0 z-20 w-5 h-5 cursor-nwse-resize touch-none flex items-start justify-start p-1 rounded-tl-xl"
+            className={cn(
+              'group/corner absolute z-20 w-5 h-5 touch-none flex p-1',
+              verticalHandle === 'top' ? 'top-0 items-start' : 'bottom-0 items-end',
+              horizontalHandle === 'left' ? 'left-0 justify-start' : 'right-0 justify-end',
+              cornerHandle === 'top-left' || cornerHandle === 'bottom-right'
+                ? 'cursor-nwse-resize'
+                : 'cursor-nesw-resize',
+            )}
           >
             <svg
               viewBox="0 0 12 12"
@@ -379,31 +422,61 @@ export function FroggieCopilotWidget() {
               strokeLinecap="round"
               aria-hidden="true"
             >
-              <path d="M2 7V2h5" />
+              <path
+                d={
+                  verticalHandle === 'top' && horizontalHandle === 'left'
+                    ? 'M2 7V2h5'
+                    : verticalHandle === 'top' && horizontalHandle === 'right'
+                      ? 'M5 2h5v5'
+                      : verticalHandle === 'bottom' && horizontalHandle === 'left'
+                        ? 'M2 5v5h5'
+                        : 'M5 10h5V5'
+                }
+              />
             </svg>
           </div>
           <div
             role="separator"
             aria-orientation="vertical"
-            aria-label="Drag left edge to stretch panel width"
+            aria-label="Drag inner edge to stretch panel width"
             title="Drag horizontally to stretch width (double-click to reset)"
-            onPointerDown={(e) => panelResize.startResize('left', e)}
+            onPointerDown={(e) => panelResize.startResize(horizontalHandle, e)}
             onDoubleClick={panelResize.resetSize}
-            className="absolute top-5 bottom-0 left-0 z-10 w-1.5 cursor-ew-resize touch-none hover:bg-light-primary/35 dark:hover:bg-dark-primary/40 transition-colors"
+            className={cn(
+              'absolute top-5 bottom-5 z-10 w-1.5 cursor-ew-resize touch-none hover:bg-light-primary/35 dark:hover:bg-dark-primary/40 transition-colors',
+              horizontalHandle === 'left' ? 'left-0' : 'right-0',
+            )}
           />
           <div
             role="separator"
             aria-orientation="horizontal"
-            aria-label="Drag top edge to stretch panel height"
+            aria-label="Drag inner edge to stretch panel height"
             title="Drag vertically to stretch height (double-click to reset)"
-            onPointerDown={(e) => panelResize.startResize('top', e)}
+            onPointerDown={(e) => panelResize.startResize(verticalHandle, e)}
             onDoubleClick={panelResize.resetSize}
-            className="absolute top-0 left-5 right-0 z-10 h-1.5 cursor-ns-resize touch-none hover:bg-light-primary/35 dark:hover:bg-dark-primary/40 transition-colors"
+            className={cn(
+              'absolute left-5 right-5 z-10 h-1.5 cursor-ns-resize touch-none hover:bg-light-primary/35 dark:hover:bg-dark-primary/40 transition-colors',
+              verticalHandle === 'top' ? 'top-0' : 'bottom-0',
+            )}
           />
 
-          {/* Header */}
-          <header className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container">
-            <div className="flex items-center gap-2.5 min-w-0">
+          {/* Header (drag anywhere on title strip to move widget, double-click to snap back) */}
+          <header
+            onPointerDown={(e) => widgetDrag.startDrag(e)}
+            onDoubleClick={(e) => {
+              const targetEl = e.target as HTMLElement | null;
+              if (!targetEl?.closest('button')) widgetDrag.resetPosition();
+            }}
+            title="Drag header to move Froggie Copilot anywhere (double-click to reset position)"
+            className="flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container cursor-grab active:cursor-grabbing touch-none select-none"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className="material-symbols-outlined text-[15px] text-light-on-surface-variant/65 dark:text-dark-on-surface-variant/65 shrink-0"
+                aria-hidden="true"
+              >
+                drag_indicator
+              </span>
               <CopilotFrogAvatar size="md" pulse={voice.isLiveMode || copilot.isThinking} />
               <div className="min-w-0">
                 <h2 className="text-sm font-semibold truncate text-light-on-surface dark:text-dark-on-surface">
@@ -788,24 +861,34 @@ export function FroggieCopilotWidget() {
 
       <button
         type="button"
+        onPointerDown={(e) => widgetDrag.startDrag(e, { allowInteractiveRoot: true })}
+        onDoubleClick={() => widgetDrag.resetPosition()}
         onClick={() => dispatch(toggleCopilotOpen())}
         aria-label="Toggle Froggie AI Copilot"
-        title="Froggie AI Copilot (Ctrl+Shift+K)"
-        className="group inline-flex items-center gap-2.5 h-11 pl-1.5 pr-4 rounded-full shadow-lg border border-light-primary/35 dark:border-dark-primary/40 bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary hover:scale-[1.03] transition-transform"
+        title="Froggie AI Copilot (Ctrl+Shift+K) — drag & drop to snap to either screen edge"
+        className={cn(
+          'group relative w-11 h-11 rounded-full inline-flex items-center justify-center shadow-lg border border-light-primary/40 dark:border-dark-primary/45 bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary touch-none select-none transition-transform',
+          voice.isLiveMode && 'ring-2 ring-red-500/60',
+          widgetDrag.isDragging ? 'cursor-grabbing scale-105' : 'cursor-grab hover:scale-105',
+        )}
       >
-        <CopilotFrogAvatar
-          size="sm"
-          pulse={voice.isLiveMode}
-          className="border-white/75 dark:border-white/25 transition-transform duration-150 group-hover:scale-105"
-        />
-        <span className="text-xs font-semibold tracking-tight">
-          {copilot.isOpen ? 'Hide Copilot' : 'Froggie Copilot'}
-        </span>
         {copilot.isOpen ? (
-          <span className="material-symbols-outlined text-[16px] opacity-85" aria-hidden="true">
-            keyboard_arrow_down
+          <span
+            className="material-symbols-outlined text-[20px]"
+            aria-hidden="true"
+          >
+            close
           </span>
-        ) : null}
+        ) : (
+          <span className="w-8 h-8 rounded-full bg-white/95 dark:bg-dark-surface-container-highest flex items-center justify-center p-1 shadow-inner overflow-hidden transition-transform duration-150 group-hover:scale-105">
+            <img
+              src="/froggie-logo.png?v=2"
+              alt="Froggie AI Copilot"
+              draggable={false}
+              className="w-full h-full object-contain"
+            />
+          </span>
+        )}
       </button>
     </div>
   );

@@ -1,6 +1,8 @@
 import { createBlankResumeDocument, DEFAULT_RESUME_ID } from '@/features/studio/constants/initialResume';
+import { resolveTemplateDocumentKind } from '@/features/templates/constants/templates';
 import type { AuthUser } from '@/features/auth/types';
 import type {
+  DocumentKind,
   LatexCompileResult,
   ProjectFile,
   ResumeDocument,
@@ -10,9 +12,11 @@ import type {
 import { dedupeRequest, fnv1aHash, PersistentCacheStore } from '@/shared/utils/cacheManager';
 import { parseLatexToResumeDocument } from '@/features/studio/utils/latexGenerator';
 import {
+  buildBlankMainTexLatex,
   buildProjectFilesFromResume,
-  COVER_LETTER_ENTRY_FILE,
   DEFAULT_ENTRY_FILE,
+  deriveFoldersFromFiles,
+  getDocumentKindLabel,
   resolveDocumentKindFromEntryFile,
   resolveProjectSource,
 } from '@/features/studio/utils/latexProject';
@@ -70,13 +74,22 @@ function buildProfileSeed(user?: AuthUser) {
 
 function hydrateProjectFiles(doc: ResumeDocument): ResumeDocument {
   const entryFile = doc.entryFile || DEFAULT_ENTRY_FILE;
-  const derivedKind = resolveDocumentKindFromEntryFile(entryFile);
+  const derivedKind = doc.documentKind || resolveDocumentKindFromEntryFile(entryFile);
   if (Array.isArray(doc.files) && doc.files.length > 0) {
     return {
       ...doc,
       documentKind: derivedKind,
       entryFile,
-      folders: doc.folders && doc.folders.length > 0 ? doc.folders : ['sections'],
+      folders: Array.isArray(doc.folders) ? doc.folders : deriveFoldersFromFiles(doc.files),
+    };
+  }
+  if (doc.template === 'blank' || derivedKind === 'document') {
+    return {
+      ...doc,
+      documentKind: derivedKind,
+      entryFile,
+      folders: Array.isArray(doc.folders) ? doc.folders : [],
+      files: [{ path: entryFile, content: buildBlankMainTexLatex({ title: doc.title }) }],
     };
   }
   const built = buildProjectFilesFromResume({ ...doc, entryFile });
@@ -232,13 +245,13 @@ export async function persistResumeToCache(doc: ResumeDocument): Promise<ResumeD
         body: {
           id: normalizedDoc.id,
           title: normalizedDoc.title,
-          documentKind: normalizedDoc.documentKind ?? 'resume',
+          documentKind: normalizedDoc.documentKind ?? 'document',
           linkedResumeId: normalizedDoc.linkedResumeId,
           parentResumeId: normalizedDoc.parentResumeId,
           tailoredForRole: normalizedDoc.tailoredForRole,
           template: normalizedDoc.template,
           entryFile: normalizedDoc.entryFile ?? DEFAULT_ENTRY_FILE,
-          folders: normalizedDoc.folders ?? ['sections'],
+          folders: normalizedDoc.folders ?? [],
           files: normalizedDoc.files ?? [],
           sectionOrder: normalizedDoc.sectionOrder,
           sectionLabels: normalizedDoc.sectionLabels,
@@ -268,14 +281,16 @@ export async function persistResumeToCache(doc: ResumeDocument): Promise<ResumeD
 
 export async function createResumeInCache(params: {
   title: string;
-  template: TemplateId;
+  template?: TemplateId;
+  documentKind?: DocumentKind;
 }): Promise<ResumeDocument> {
   ensureUserCacheScope();
   const bundle = readStoredAuthBundle();
-  const cleanTitle = params.title.trim() || `Resume_${new Date().toISOString().slice(0, 10)}`;
+  const cleanTitle = params.title.trim() || `Document_${new Date().toISOString().slice(0, 10)}`;
   const starter = createBlankResumeDocument({
     title: cleanTitle,
-    template: params.template || 'classic',
+    template: params.template || 'blank',
+    documentKind: params.documentKind || 'document',
     ...buildProfileSeed(bundle?.user),
   });
 
@@ -283,7 +298,7 @@ export async function createResumeInCache(params: {
     method: 'POST',
     body: {
       title: starter.title,
-      documentKind: resolveDocumentKindFromEntryFile(starter.entryFile),
+      documentKind: starter.documentKind || 'document',
       template: starter.template,
       entryFile: starter.entryFile,
       folders: starter.folders,
@@ -312,7 +327,8 @@ export async function createCoverLetterDocInCache(params: {
   const cleanTitle = params.title.trim() || `Cover_Letter_${new Date().toISOString().slice(0, 10)}`;
   const baseBlank = createBlankResumeDocument({
     title: cleanTitle,
-    template: params.template || linked?.template || 'classic',
+    template: params.template || linked?.template || 'blank',
+    documentKind: 'cover-letter',
     fullName: linked?.data.personal.fullName || bundle?.user.name,
     email: linked?.data.personal.email || bundle?.user.email,
   });
@@ -323,14 +339,14 @@ export async function createCoverLetterDocInCache(params: {
     method: 'POST',
     body: {
       title: cleanTitle,
-      documentKind: resolveDocumentKindFromEntryFile(COVER_LETTER_ENTRY_FILE),
+      documentKind: 'cover-letter',
       linkedResumeId: params.linkedResumeId,
-      template: params.template || linked?.template || 'classic',
-      entryFile: COVER_LETTER_ENTRY_FILE,
-      folders: ['sections'],
+      template: params.template || linked?.template || 'custom-cover-letter',
+      entryFile: DEFAULT_ENTRY_FILE,
+      folders: [],
       files: [
         {
-          path: COVER_LETTER_ENTRY_FILE,
+          path: DEFAULT_ENTRY_FILE,
           content: params.latexSource.replace(/\r\n?/g, '\n'),
         },
       ],
@@ -355,13 +371,13 @@ export async function createCustomResumeDocInCache(doc: ResumeDocument): Promise
     body: {
       id: prepared.id,
       title: prepared.title,
-      documentKind: resolveDocumentKindFromEntryFile(entryFile),
+      documentKind: prepared.documentKind || resolveDocumentKindFromEntryFile(entryFile),
       linkedResumeId: prepared.linkedResumeId,
       parentResumeId: prepared.parentResumeId,
       tailoredForRole: prepared.tailoredForRole,
       template: prepared.template,
       entryFile,
-      folders: prepared.folders ?? ['sections'],
+      folders: prepared.folders ?? [],
       files: prepared.files ?? [],
       sectionOrder: prepared.sectionOrder,
       sectionLabels: prepared.sectionLabels,
@@ -384,10 +400,11 @@ export async function createResumeFromServerTemplateInCache(params: {
   ensureUserCacheScope();
   const bundle = readStoredAuthBundle();
   const tplEntry = params.template.entryFile || DEFAULT_ENTRY_FILE;
-  const tplKind = resolveDocumentKindFromEntryFile(tplEntry);
+  const tplKind = resolveTemplateDocumentKind(params.template);
+  const kindSuffix = getDocumentKindLabel(tplKind).replace(/\s+/g, '_');
   const cleanTitle =
     params.title?.trim() ||
-    `${params.template.name.replace(/\s+/g, '_')}_${tplKind === 'cover-letter' ? 'Cover_Letter' : 'Resume'}`;
+    `${params.template.name.replace(/\s+/g, '_')}_${kindSuffix}`;
 
   const prepared = createDocumentFromServerTemplate(params.template, {
     title: cleanTitle,
@@ -400,10 +417,10 @@ export async function createResumeFromServerTemplateInCache(params: {
     method: 'POST',
     body: {
       title: prepared.title,
-      documentKind: resolveDocumentKindFromEntryFile(finalEntry),
+      documentKind: tplKind,
       template: prepared.template,
       entryFile: finalEntry,
-      folders: prepared.folders && prepared.folders.length > 0 ? prepared.folders : ['sections'],
+      folders: prepared.folders ?? [],
       files: prepared.files ?? [],
       sectionOrder: prepared.sectionOrder,
       sectionLabels: prepared.sectionLabels,

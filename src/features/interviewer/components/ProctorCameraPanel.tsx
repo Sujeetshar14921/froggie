@@ -1,3 +1,4 @@
+import type React from 'react';
 import type { CameraStatus, FacePresenceStatus } from '@/features/interviewer/hooks/useInterviewerMedia';
 import type { ProctorEventItem } from '@/features/interviewer/types';
 import { cn } from '@/shared/utils/cn';
@@ -16,6 +17,9 @@ interface ProctorCameraPanelProps {
   onDismissWarning: () => void;
   attachVideoElement: (el: HTMLVideoElement | null) => void;
   onRetryCamera: () => void;
+  isDragging?: boolean;
+  onDragPointerDown?: (event: React.PointerEvent) => void;
+  onResetPosition?: () => void;
 }
 
 const FACE_BADGE_MAP: Record<FacePresenceStatus, { label: string; dotClass: string }> = {
@@ -39,13 +43,25 @@ export function ProctorCameraPanel({
   onDismissWarning,
   attachVideoElement,
   onRetryCamera,
+  isDragging = false,
+  onDragPointerDown,
+  onResetPosition,
 }: ProctorCameraPanelProps) {
   if (!proctoringEnabled) {
     return (
       <aside
         aria-label="Camera Proctor Status"
-        className="rounded-2xl border border-dashed border-light-outline-variant/70 dark:border-dark-outline-variant/70 bg-light-surface-container-low/90 dark:bg-dark-surface-container-low/90 backdrop-blur-sm shadow-sm px-3.5 py-2.5 text-[11px] font-label text-light-on-surface-variant dark:text-dark-on-surface-variant flex items-center gap-2"
+        onPointerDown={onDragPointerDown}
+        onDoubleClick={onResetPosition}
+        title="Drag to move proctor widget anywhere (double-click to reset)"
+        className={cn(
+          'rounded-2xl border border-dashed border-light-outline-variant/70 dark:border-dark-outline-variant/70 bg-light-surface-container-low/90 dark:bg-dark-surface-container-low/90 backdrop-blur-sm shadow-sm px-3.5 py-2.5 text-[11px] font-label text-light-on-surface-variant dark:text-dark-on-surface-variant flex items-center gap-2 touch-none select-none',
+          isDragging ? 'cursor-grabbing' : 'cursor-grab',
+        )}
       >
+        <span className="material-symbols-outlined text-[15px] opacity-60 shrink-0" aria-hidden="true">
+          drag_indicator
+        </span>
         <span className="material-symbols-outlined text-[16px] opacity-70" aria-hidden="true">
           videocam_off
         </span>
@@ -64,11 +80,24 @@ export function ProctorCameraPanel({
   const hasLiveWarning = Boolean(activeWarningAlert);
 
   return (
-    <aside aria-label="Live Webcam Proctoring" className="flex flex-col gap-2">
+    <aside
+      aria-label="Live Webcam Proctoring"
+      onPointerDown={onDragPointerDown}
+      onDoubleClick={(e) => {
+        const targetEl = e.target as HTMLElement | null;
+        if (!targetEl?.closest('button')) onResetPosition?.();
+      }}
+      className={cn(
+        'flex flex-col gap-2 touch-none select-none',
+        isDragging && 'opacity-95',
+      )}
+    >
       {/* Sleek PiP Live Video Viewport */}
       <div
+        title="Drag to move proctor window anywhere (double-click to snap back)"
         className={cn(
           'relative aspect-video rounded-2xl overflow-hidden border bg-neutral-950 shadow-lg flex items-center justify-center transition-all',
+          isDragging ? 'cursor-grabbing' : 'cursor-grab',
           hasLiveWarning
             ? 'border-2 border-rose-500 ring-2 ring-rose-500/40'
             : 'border-light-outline-variant/70 dark:border-dark-outline-variant/70',

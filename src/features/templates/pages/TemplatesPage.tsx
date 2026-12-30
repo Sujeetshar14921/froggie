@@ -4,20 +4,24 @@ import { subscribePageCommands, type FroggiePageCommand } from '@/shared/utils/v
 import { Button } from '@/shared/ui/Button';
 import { ErrorBoundary } from '@/shared/ui/ErrorBoundary';
 import { WorkspaceShell } from '@/shared/layout/WorkspaceShell';
-import { TemplatesGallery } from '@/features/templates/components/TemplatesGallery';
+import { TemplatesGallery, type TemplateFilterTab } from '@/features/templates/components/TemplatesGallery';
 import { DEFAULT_RESUME_ID } from '@/features/studio/constants/initialResume';
-import { resolveTemplateDocumentKind } from '@/features/templates/constants/templates';
+import {
+  ENTRY_FILE_BY_KIND,
+  resolveTemplateDocumentKind,
+  TEMPLATE_CATEGORIES,
+} from '@/features/templates/constants/templates';
 import { createDocumentFromServerTemplate } from '@/features/templates/api/templateService';
 import {
-  COVER_LETTER_ENTRY_FILE,
   DEFAULT_ENTRY_FILE,
+  getDocumentKindLabel,
 } from '@/features/studio/utils/latexProject';
 import { useAppDispatch, useAppSelector } from '@/app/store';
 import { useCreateResumeFromServerTemplateMutation, useCreateResumeMutation, useListResumesQuery, useSaveResumeMutation } from '@/features/studio/api/studioApi';
 import { useListServerTemplatesQuery } from '@/features/templates/api/templatesApi';
 import { resetFileTabs, setFolderExpanded, showToast } from '@/features/studio/store/editorUiSlice';
 import { loadFreshTemplateProject } from '@/features/studio/store/resumeHistorySlice';
-import type { DocumentKind, ServerTemplateItem } from '@/features/studio/types/resume';
+import type { ServerTemplateItem } from '@/features/studio/types/resume';
 
 export function TemplatesPage() {
   const dispatch = useAppDispatch();
@@ -25,15 +29,22 @@ export function TemplatesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const requestedKindParam = searchParams.get('kind');
-  const initialKind: DocumentKind =
-    requestedKindParam === 'cover-letter' ? 'cover-letter' : 'resume';
+  const initialKind: TemplateFilterTab =
+    TEMPLATE_CATEGORIES.find((c) => c.kind === requestedKindParam)?.kind ?? 'all';
 
   const user = useAppSelector((state) => state.auth.user);
   const present = useAppSelector((state) => state.resumeHistory.present);
 
   const { data: savedResumes = [] } = useListResumesQuery();
-  const { data: serverTemplates = [], isLoading: isTemplatesLoading } =
-    useListServerTemplatesQuery();
+  const {
+    data: serverTemplates = [],
+    isLoading: isTemplatesLoading,
+    isFetching: isTemplatesFetching,
+    refetch: refetchServerTemplates,
+  } = useListServerTemplatesQuery(undefined, {
+    refetchOnMountOrArgChange: true,
+    refetchOnFocus: true,
+  });
   const [createResume, { isLoading: isCreating }] = useCreateResumeMutation();
   const [createFromServerTemplate, { isLoading: isCreatingFromTemplate }] =
     useCreateResumeFromServerTemplateMutation();
@@ -52,25 +63,26 @@ export function TemplatesPage() {
   const activeDoc = allResumes[0] ?? present;
 
   const handleQuickNewBlank = async () => {
-    const firstName = (user?.name ?? 'User').split(' ')[0] || 'Resume';
+    const firstName = (user?.name ?? 'Froggie').split(' ')[0] || 'Froggie';
     try {
       const created = await createResume({
-        title: `${firstName}_Resume_${allResumes.length + 1}`,
-        template: 'classic',
+        title: `${firstName}_Document_${allResumes.length + 1}`,
+        template: 'blank',
+        documentKind: 'document',
       }).unwrap();
-      dispatch(showToast({ message: `Created "${created.title}"`, variant: 'success' }));
+      dispatch(showToast({ message: `Created blank main.tex project "${created.title}"`, variant: 'success' }));
       navigate(
         `/resume?id=${encodeURIComponent(created.id)}&file=${encodeURIComponent(created.entryFile || DEFAULT_ENTRY_FILE)}`,
       );
     } catch {
-      dispatch(showToast({ message: 'Unable to create resume project.', variant: 'error' }));
+      dispatch(showToast({ message: 'Unable to create blank LaTeX document.', variant: 'error' }));
     }
   };
 
   const handleSelectTemplate = async (tpl: ServerTemplateItem) => {
     const tplKind = resolveTemplateDocumentKind(tpl);
-    const defaultEntryForKind =
-      tplKind === 'cover-letter' ? COVER_LETTER_ENTRY_FILE : DEFAULT_ENTRY_FILE;
+    const kindLabel = getDocumentKindLabel(tplKind);
+    const defaultEntryForKind = ENTRY_FILE_BY_KIND[tplKind] ?? DEFAULT_ENTRY_FILE;
 
     if (!user) {
       const guestId = DEFAULT_RESUME_ID;
@@ -94,7 +106,7 @@ export function TemplatesPage() {
       const targetEntry = guestDoc.entryFile || tpl.entryFile?.trim() || defaultEntryForKind;
       dispatch(
         showToast({
-          message: `Opened "${tpl.name}" (${tplKind === 'cover-letter' ? 'Cover Letter' : 'Resume'})`,
+          message: `Opened "${tpl.name}" (${kindLabel})`,
           variant: 'success',
         }),
       );
@@ -113,7 +125,7 @@ export function TemplatesPage() {
       const created = await createFromServerTemplate({ template: tpl, title }).unwrap();
       dispatch(
         showToast({
-          message: `Created ${tplKind === 'cover-letter' ? 'Cover Letter' : 'Resume'} "${created.title}"`,
+          message: `Created ${kindLabel} "${created.title}"`,
           variant: 'success',
         }),
       );
@@ -125,18 +137,22 @@ export function TemplatesPage() {
     }
   };
 
+  const syncKindParam = (kind: TemplateFilterTab) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (!kind || kind === 'all') next.delete('kind');
+        else next.set('kind', kind);
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
   const templatesCmdRef = useRef<(cmd: Extract<FroggiePageCommand, { scope: 'templates' }>) => void>(() => {});
   templatesCmdRef.current = (cmd) => {
     if (cmd.action === 'set_kind') {
-      setSearchParams(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          if (cmd.kind === 'cover-letter') next.set('kind', 'cover-letter');
-          else next.delete('kind');
-          return next;
-        },
-        { replace: true },
-      );
+      syncKindParam(cmd.kind);
     } else if (cmd.action === 'create_blank') {
       void handleQuickNewBlank();
     } else if (cmd.action === 'use_template') {
@@ -149,9 +165,14 @@ export function TemplatesPage() {
             : q === 'third' || q === '3rd' || q === '3'
               ? 2
               : -1;
+      const activeList =
+        initialKind === 'all'
+          ? serverTemplates
+          : serverTemplates.filter((t) => resolveTemplateDocumentKind(t) === initialKind);
+      const pool = activeList.length > 0 ? activeList : serverTemplates;
       const match =
         ordinalIdx >= 0
-          ? serverTemplates[ordinalIdx]
+          ? pool[ordinalIdx]
           : serverTemplates.find((t) => t.name.toLowerCase() === q || t.id.toLowerCase() === q) ??
             serverTemplates.find((t) => t.name.toLowerCase().includes(q) || t.id.toLowerCase().includes(q));
       if (match) {
@@ -181,7 +202,7 @@ export function TemplatesPage() {
                 Templates Gallery{serverTemplates.length > 0 ? ` (${serverTemplates.length})` : ''}
               </h1>
               <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Pehle yahan se Resume ya Cover Letter template choose karein — select karte hi naya project Editor me open ho jayega.
+                Resume, Cover Letter, Research Paper, Book, Academic Document, Presentation, ya Certificate choose karein — sabhi templates apni complete file/folder structure aur <code className="font-mono text-[12px]">main.tex</code> entry ke saath khulte hain.
               </p>
             </div>
 
@@ -199,11 +220,20 @@ export function TemplatesPage() {
               <Button
                 variant="outline"
                 size="sm"
+                icon="refresh"
+                disabled={isTemplatesFetching}
+                onClick={() => void refetchServerTemplates()}
+              >
+                {isTemplatesFetching ? 'Syncing...' : 'Refresh DB'}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
                 icon="add"
                 disabled={isCreating}
                 onClick={() => void handleQuickNewBlank()}
               >
-                {isCreating ? 'Creating...' : 'Blank Resume'}
+                {isCreating ? 'Creating...' : 'Blank Document (main.tex)'}
               </Button>
             </div>
           </header>
@@ -211,6 +241,7 @@ export function TemplatesPage() {
           <TemplatesGallery
             templates={serverTemplates}
             initialKind={initialKind}
+            onKindChange={syncKindParam}
             isLoading={isTemplatesLoading}
             isSubmitting={isCreating || isCreatingFromTemplate || isSaving}
             onSelectTemplate={(tpl) => void handleSelectTemplate(tpl)}

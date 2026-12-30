@@ -1,5 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import { signOut } from '@/features/auth/store/authSlice';
+import { INITIAL_RESUME_DOCUMENT } from '@/features/studio/constants/initialResume';
+import {
+  getDocumentKindLabel,
+  resolveDocumentKindFromEntryFile,
+} from '@/features/studio/utils/documentKind';
+import { createDocumentFromServerTemplate } from '@/features/templates/api/templateService';
+import { TEMPLATE_CATEGORIES } from '@/features/templates/constants/templates';
+import {
+  clampFloatingOffsets,
+  snapCoordsToHorizontalEdge,
+} from '@/shared/hooks/useFloatingDragPosition';
 import copilotReducer, {
   appendStreamDelta,
   completeAssistantTurn,
@@ -329,6 +340,36 @@ describe('tryExecuteLocalCommand (sub-second local actions)', () => {
       route: '/templates?kind=cover-letter',
     });
 
+    for (const [phrase, expectedKind] of [
+      ['Show research paper templates', 'research-paper'],
+      ['Open book templates', 'book'],
+      ['Show academic document templates', 'academic'],
+      ['Open presentation templates', 'presentation'],
+      ['Show certificate templates', 'certificate'],
+    ] as const) {
+      const catCmd = tryExecuteLocalCommand({
+        message: phrase,
+        currentRoute: '/dashboard',
+        dispatch,
+        navigate,
+      });
+      expect(catCmd?.actions[0]).toMatchObject({
+        type: 'navigate',
+        route: `/templates?kind=${expectedKind}`,
+      });
+    }
+
+    const blankDocCmd = tryExecuteLocalCommand({
+      message: 'Create blank document',
+      currentRoute: '/dashboard',
+      dispatch,
+      navigate,
+    });
+    expect(blankDocCmd?.actions[0]).toMatchObject({
+      type: 'dispatch_page_command',
+      command: { scope: 'dashboard', action: 'create_blank' },
+    });
+
     const useTpl = tryExecuteLocalCommand({
       message: 'Use Executive template',
       currentRoute: '/templates',
@@ -425,5 +466,93 @@ describe('clampCopilotPanelSize', () => {
     expect(
       clampCopilotPanelSize(DEFAULT_COPILOT_PANEL_SIZE, { width: 1280, height: 800 }),
     ).toEqual(DEFAULT_COPILOT_PANEL_SIZE);
+  });
+});
+
+describe('extended document kinds & template categories', () => {
+  it('exposes all 7 document template categories, opens blank main.tex cleanly, and preserves template folders', () => {
+    expect(TEMPLATE_CATEGORIES.map((c) => c.kind)).toEqual([
+      'resume',
+      'cover-letter',
+      'research-paper',
+      'book',
+      'academic',
+      'presentation',
+      'certificate',
+    ]);
+    expect(TEMPLATE_CATEGORIES.find((c) => c.kind === 'presentation')?.aspect).toBe('widescreen');
+    expect(TEMPLATE_CATEGORIES.find((c) => c.kind === 'certificate')?.aspect).toBe('landscape');
+    expect(resolveDocumentKindFromEntryFile('research-paper.tex')).toBe('research-paper');
+    expect(resolveDocumentKindFromEntryFile('book.tex')).toBe('book');
+    expect(resolveDocumentKindFromEntryFile('academic-doc.tex')).toBe('academic');
+    expect(resolveDocumentKindFromEntryFile('presentation.tex')).toBe('presentation');
+    expect(resolveDocumentKindFromEntryFile('certificate.tex')).toBe('certificate');
+    expect(getDocumentKindLabel('research-paper')).toBe('Research Paper');
+    expect(getDocumentKindLabel('academic')).toBe('Academic Document');
+    expect(getDocumentKindLabel('certificate')).toBe('Certificate');
+
+    // Blank starter must open a clean blank `main.tex` without hardcoded resume sections
+    expect(INITIAL_RESUME_DOCUMENT.entryFile).toBe('main.tex');
+    expect(INITIAL_RESUME_DOCUMENT.documentKind).toBe('document');
+    expect(INITIAL_RESUME_DOCUMENT.folders).toEqual([]);
+    expect(INITIAL_RESUME_DOCUMENT.files?.map((f) => f.path)).toEqual(['main.tex']);
+
+    // Opening any template uses `main.tex` while preserving its own folders & files
+    const bookProject = createDocumentFromServerTemplate({
+      id: 'bk-oreilly-systems',
+      name: 'Distributed Systems Handbook',
+      category: 'Book • Engineering',
+      documentKind: 'book',
+      entryFile: 'main.tex',
+      folders: ['chapters'],
+      files: [
+        { path: 'main.tex', content: '\\input{chapters/chapter-01.tex}' },
+        { path: 'chapters/chapter-01.tex', content: 'Chapter 1' },
+      ],
+    });
+    expect(bookProject.entryFile).toBe('main.tex');
+    expect(bookProject.documentKind).toBe('book');
+    expect(bookProject.folders).toEqual(['chapters']);
+    expect(bookProject.files?.map((f) => f.path)).toEqual([
+      'main.tex',
+      'chapters/chapter-01.tex',
+    ]);
+  });
+});
+
+describe('clampFloatingOffsets', () => {
+  it('keeps dragged Copilot and Proctor floating HUD positions strictly within viewport bounds', () => {
+    expect(
+      clampFloatingOffsets(
+        { x: -40, y: 2000 },
+        { elementWidth: 410, elementHeight: 640, viewportWidth: 1280, viewportHeight: 800 },
+        12,
+      ),
+    ).toEqual({ x: 12, y: 148 });
+
+    expect(
+      clampFloatingOffsets(
+        { x: 1500, y: -15 },
+        { elementWidth: 240, elementHeight: 150, viewportWidth: 1000, viewportHeight: 700 },
+        10,
+      ),
+    ).toEqual({ x: 750, y: 10 });
+
+    // Snapping to nearest horizontal edge never leaves Copilot circle in the middle
+    expect(
+      snapCoordsToHorizontalEdge(
+        { left: 420, top: 300 },
+        { elementWidth: 56, elementHeight: 56, viewportWidth: 1280, viewportHeight: 800 },
+        { margin: 12, allowVerticalFlip: true },
+      ),
+    ).toEqual({ side: 'left', verticalAnchor: 'top', x: 12, y: 300 });
+
+    expect(
+      snapCoordsToHorizontalEdge(
+        { left: 720, top: 520 },
+        { elementWidth: 56, elementHeight: 56, viewportWidth: 1280, viewportHeight: 800 },
+        { margin: 12, allowVerticalFlip: true },
+      ),
+    ).toEqual({ side: 'right', verticalAnchor: 'bottom', x: 12, y: 224 });
   });
 });

@@ -271,23 +271,14 @@ export function PreviewPane({ onCompile, className }: PreviewPaneProps) {
       </div>
 
       {hasUncompiledChanges && !isRefreshingPreview ? (
-        <div className="shrink-0 px-gutter-md lg:px-gutter-lg py-1.5 border-b border-amber-500/25 bg-amber-500/10 dark:bg-amber-950/35 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span
-              className="w-2 h-2 rounded-full bg-amber-500 shrink-0"
-              aria-hidden="true"
-            />
-            <span className="font-body text-[11px] text-light-on-surface dark:text-dark-on-surface truncate">
-              Source edited — click Compile (Ctrl+Enter) to update PDF.
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={onCompile}
-            className="shrink-0 px-2 py-0.5 rounded bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary font-label text-[11px] font-medium hover:opacity-90"
-          >
-            Compile now
-          </button>
+        <div className="shrink-0 px-gutter-md lg:px-gutter-lg py-1.5 border-b border-amber-500/25 bg-amber-500/10 dark:bg-amber-950/35 flex items-center gap-1.5 min-w-0">
+          <span
+            className="w-2 h-2 rounded-full bg-amber-500 shrink-0"
+            aria-hidden="true"
+          />
+          <span className="font-body text-[11px] text-light-on-surface dark:text-dark-on-surface truncate">
+            Source edited — click Compile (Ctrl+Enter) to update PDF.
+          </span>
         </div>
       ) : null}
 

@@ -649,7 +649,7 @@ export function matchStudioCommand(params: {
         filePaths: (activeDoc?.files ?? [])
           .filter((f) => !f.path.startsWith(`${folder}/`))
           .map((f) => f.path),
-        entryFile: activeDoc?.entryFile || 'resume.tex',
+        entryFile: activeDoc?.entryFile || 'main.tex',
       }),
     );
     dispatch(showToast({ message: `Deleted folder "${folder}"`, variant: 'success' }));

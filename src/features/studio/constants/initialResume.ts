@@ -1,9 +1,9 @@
-import type { ResumeDocument, SectionId } from '@/features/studio/types/resume';
+import type { DocumentKind, ResumeDocument, SectionId } from '@/features/studio/types/resume';
 import {
   buildBlankCustomCoverLetterLatex,
   buildBlankCustomResumeLatex,
+  buildBlankMainTexLatex,
   buildProjectFilesFromResume,
-  COVER_LETTER_ENTRY_FILE,
   DEFAULT_ENTRY_FILE,
 } from '@/features/studio/utils/latexProject';
 
@@ -27,6 +27,7 @@ export function createBlankResumeDocument(options?: {
   id?: string;
   title?: string;
   template?: string;
+  documentKind?: DocumentKind;
   entryFile?: string;
   fullName?: string;
   email?: string;
@@ -36,12 +37,17 @@ export function createBlankResumeDocument(options?: {
   summary?: string;
   links?: Array<{ label: string; url: string }>;
 }): ResumeDocument {
+  const cleanEntry = options?.entryFile?.trim() || DEFAULT_ENTRY_FILE;
+  const cleanTitle = options?.title?.trim() || 'Untitled_Document';
+  const requestedTemplate = options?.template || 'blank';
+
   const baseDoc: ResumeDocument = {
     id: options?.id?.trim() || DEFAULT_RESUME_ID,
-    title: options?.title?.trim() || 'Untitled_Resume',
-    template: options?.template || 'classic',
-    entryFile: options?.entryFile?.trim() || DEFAULT_ENTRY_FILE,
-    folders: ['sections'],
+    title: cleanTitle,
+    documentKind: options?.documentKind || 'document',
+    template: requestedTemplate,
+    entryFile: cleanEntry,
+    folders: [],
     files: [],
     sectionOrder: [...DEFAULT_SECTION_ORDER],
     sectionLabels: {},
@@ -95,15 +101,30 @@ export function createBlankResumeDocument(options?: {
     },
   };
 
-  if (options?.template === 'custom-latex') {
+  if (requestedTemplate === 'blank') {
+    return {
+      ...baseDoc,
+      documentKind: options?.documentKind || 'document',
+      entryFile: cleanEntry,
+      folders: [],
+      files: [
+        {
+          path: cleanEntry,
+          content: buildBlankMainTexLatex({ title: cleanTitle }),
+        },
+      ],
+    };
+  }
+
+  if (requestedTemplate === 'custom-latex') {
     return {
       ...baseDoc,
       documentKind: 'resume',
-      entryFile: options?.entryFile?.trim() || DEFAULT_ENTRY_FILE,
-      folders: ['sections'],
+      entryFile: cleanEntry,
+      folders: [],
       files: [
         {
-          path: options?.entryFile?.trim() || DEFAULT_ENTRY_FILE,
+          path: cleanEntry,
           content: buildBlankCustomResumeLatex({
             fullName: baseDoc.data.personal.fullName,
             email: baseDoc.data.personal.email,
@@ -113,15 +134,15 @@ export function createBlankResumeDocument(options?: {
     };
   }
 
-  if (options?.template === 'custom-cover-letter') {
+  if (requestedTemplate === 'custom-cover-letter') {
     return {
       ...baseDoc,
       documentKind: 'cover-letter',
-      entryFile: COVER_LETTER_ENTRY_FILE,
-      folders: ['sections'],
+      entryFile: cleanEntry,
+      folders: [],
       files: [
         {
-          path: COVER_LETTER_ENTRY_FILE,
+          path: cleanEntry,
           content: buildBlankCustomCoverLetterLatex({
             fullName: baseDoc.data.personal.fullName,
             email: baseDoc.data.personal.email,
@@ -134,6 +155,7 @@ export function createBlankResumeDocument(options?: {
   const built = buildProjectFilesFromResume(baseDoc);
   return {
     ...baseDoc,
+    documentKind: options?.documentKind || 'resume',
     folders: built.folders,
     files: built.files,
   };

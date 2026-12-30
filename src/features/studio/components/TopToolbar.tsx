@@ -190,7 +190,7 @@ export function TopToolbar({
                   icon="folder_zip"
                   disabled={isImportingZip}
                   onClick={() => zipInputRef.current?.click()}
-                  title="Import a LaTeX .zip archive (auto-detects resume.tex or cover-letter.tex)"
+                  title="Import a LaTeX .zip archive (prefers main.tex or auto-detects entry .tex)"
                 >
                   {isImportingZip ? 'Importing...' : 'Import .zip'}
                 </Button>

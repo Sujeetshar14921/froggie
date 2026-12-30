@@ -1,47 +1,43 @@
 import { createBlankResumeDocument } from '@/features/studio/constants/initialResume';
-import { registerServerTemplateMetas } from '@/features/templates/constants/templates';
+import {
+  registerServerTemplateMetas,
+  resolveTemplateDocumentKind,
+} from '@/features/templates/constants/templates';
 import type { ProjectFile, ResumeDocument, ServerTemplateItem } from '@/features/studio/types/resume';
-import { PersistentCacheStore } from '@/shared/utils/cacheManager';
+import { dedupeRequest } from '@/shared/utils/cacheManager';
 import { parseLatexToResumeDocument } from '@/features/studio/utils/latexGenerator';
 import {
-  buildProjectFilesFromResume,
+  buildBlankMainTexLatex,
   DEFAULT_ENTRY_FILE,
+  deriveFoldersFromFiles,
+  getDocumentKindLabel,
   normalizeProjectPath,
   resolveAvatarPhotoUrl,
-  resolveDocumentKindFromEntryFile,
   resolveProjectSource,
 } from '@/features/studio/utils/latexProject';
 import { apiFetchJson } from '@/shared/api/apiClient';
 
-const SERVER_TEMPLATES_CACHE_KEY = 'published-templates';
-
-const serverTemplatesCache = new PersistentCacheStore<ServerTemplateItem[]>({
-  maxEntries: 4,
-  ttlMs: 1000 * 60 * 10,
-});
-
 export function clearServerTemplatesCache(): void {
-  serverTemplatesCache.clear();
+  // Server template list is fetched live from backend/database on mount, focus, or manual refresh.
 }
 
 export async function fetchServerTemplates(forceRefresh = false): Promise<ServerTemplateItem[]> {
-  if (!forceRefresh) {
-    const cached = serverTemplatesCache.get(SERVER_TEMPLATES_CACHE_KEY);
-    if (cached) {
-      registerServerTemplateMetas(cached);
-      return cached;
+  const fetchLive = async () => {
+    const normalized = await apiFetchJson<ServerTemplateItem[]>('/api/templates', {
+      headers: { 'Cache-Control': 'no-cache' },
+    });
+    if (Array.isArray(normalized)) {
+      registerServerTemplateMetas(normalized);
+      return normalized;
     }
+    return [];
+  };
+
+  if (forceRefresh) {
+    return fetchLive();
   }
 
-  const normalized = await apiFetchJson<ServerTemplateItem[]>('/templates');
-
-  if (Array.isArray(normalized)) {
-    registerServerTemplateMetas(normalized);
-    serverTemplatesCache.set(SERVER_TEMPLATES_CACHE_KEY, normalized);
-    return normalized;
-  }
-
-  return [];
+  return dedupeRequest('server-templates-list', fetchLive);
 }
 
 function buildFilesFromServerTemplate(tpl: ServerTemplateItem): {
@@ -76,17 +72,21 @@ function buildFilesFromServerTemplate(tpl: ServerTemplateItem): {
     };
   }
 
-  const starter = buildProjectFilesFromResume(createBlankResumeDocument());
   return {
     entryFile: DEFAULT_ENTRY_FILE,
-    folders: starter.folders,
-    files: starter.files,
+    folders: [],
+    files: [
+      {
+        path: DEFAULT_ENTRY_FILE,
+        content: buildBlankMainTexLatex({ title: tpl.name }),
+      },
+    ],
   };
 }
 
 /**
- * Builds a brand-new Resume or Cover Letter document initialized from a chosen template
- * selected on the Templates Gallery page.
+ * Builds a brand-new multi-file LaTeX project initialized from any chosen template
+ * while keeping `main.tex` as entry and preserving the template's exact folder/file layout.
  */
 export function createDocumentFromServerTemplate(
   tpl: ServerTemplateItem,
@@ -100,20 +100,22 @@ export function createDocumentFromServerTemplate(
   registerServerTemplateMetas([tpl]);
 
   const tplEntry = normalizeProjectPath(tpl.entryFile || DEFAULT_ENTRY_FILE);
-  const tplKind = resolveDocumentKindFromEntryFile(tplEntry);
+  const tplKind = resolveTemplateDocumentKind(tpl);
   const { entryFile, folders, files } = buildFilesFromServerTemplate({
     ...tpl,
     entryFile: tplEntry,
   });
 
+  const kindSuffix = getDocumentKindLabel(tplKind).replace(/\s+/g, '_');
   const cleanTitle =
     options?.title?.trim() ||
-    `${tpl.name.replace(/\s+/g, '_')}_${tplKind === 'cover-letter' ? 'Cover_Letter' : 'Resume'}`;
+    `${tpl.name.replace(/\s+/g, '_')}_${kindSuffix}`;
 
   const starter = createBlankResumeDocument({
     id: options?.id,
     title: cleanTitle,
     template: tpl.id,
+    documentKind: tplKind,
     entryFile,
     fullName: options?.fullName,
     email: options?.email,
@@ -129,7 +131,7 @@ export function createDocumentFromServerTemplate(
     documentKind: tplKind,
     template: tpl.id,
     entryFile,
-    folders: folders.length > 0 ? folders : ['sections'],
+    folders: folders.length > 0 ? folders : deriveFoldersFromFiles(files),
     files,
     data: {
       ...starter.data,

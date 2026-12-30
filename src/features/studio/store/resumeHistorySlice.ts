@@ -2,6 +2,7 @@ import { createSlice, current, type PayloadAction } from '@reduxjs/toolkit';
 import { resolveResumeDocumentKind } from '@/features/templates/constants/templates';
 import { INITIAL_RESUME_DOCUMENT } from '@/features/studio/constants/initialResume';
 import type {
+  DocumentKind,
   LatexDiagnostic,
   ProjectFile,
   ResumeDocument,
@@ -13,11 +14,12 @@ import { parseLatexToResumeDocument, validateLatexSource } from '@/features/stud
 import {
   buildBlankCustomCoverLetterLatex,
   buildBlankCustomResumeLatex,
+  buildBlankMainTexLatex,
   buildCoverLetterLatex,
   buildNewSectionStub,
   buildProjectFilesFromResume,
-  COVER_LETTER_ENTRY_FILE,
   DEFAULT_ENTRY_FILE,
+  deriveFoldersFromFiles,
   ensureTexExtension,
   findAvatarImageFile,
   insertInputIntoMain,
@@ -70,11 +72,18 @@ function ensureDocFiles(doc: ResumeDocument): ResumeDocument {
   plain.entryFile = entryFile;
   plain.documentKind = resolveResumeDocumentKind(plain);
   if (!plain.files || plain.files.length === 0) {
-    const built = buildProjectFilesFromResume(plain);
-    plain.files = built.files;
-    plain.folders = built.folders;
+    if (plain.template === 'blank' || plain.documentKind === 'document') {
+      plain.files = [{ path: entryFile, content: buildBlankMainTexLatex({ title: plain.title }) }];
+      plain.folders = [];
+    } else {
+      const built = buildProjectFilesFromResume(plain);
+      plain.files = built.files;
+      plain.folders = built.folders;
+    }
   }
-  if (!plain.folders) plain.folders = ['sections'];
+  if (!Array.isArray(plain.folders)) {
+    plain.folders = deriveFoldersFromFiles(plain.files);
+  }
   return plain;
 }
 
@@ -566,9 +575,14 @@ const resumeHistorySlice = createSlice({
           title: state.present.title,
           documentKind: 'cover-letter',
           template: state.present.template,
-          entryFile: COVER_LETTER_ENTRY_FILE,
-          folders: ['sections'],
-          files: [{ path: COVER_LETTER_ENTRY_FILE, content: starterCover }],
+          entryFile: state.present.entryFile || DEFAULT_ENTRY_FILE,
+          folders: [],
+          files: [
+            {
+              path: state.present.entryFile || DEFAULT_ENTRY_FILE,
+              content: starterCover,
+            },
+          ],
           data: {
             ...INITIAL_RESUME_DOCUMENT.data,
             personal: {
@@ -591,11 +605,11 @@ const resumeHistorySlice = createSlice({
           title: state.present.title,
           documentKind: 'resume',
           template: 'custom-latex',
-          entryFile: DEFAULT_ENTRY_FILE,
-          folders: ['sections'],
+          entryFile: state.present.entryFile || DEFAULT_ENTRY_FILE,
+          folders: [],
           files: [
             {
-              path: DEFAULT_ENTRY_FILE,
+              path: state.present.entryFile || DEFAULT_ENTRY_FILE,
               content: buildBlankCustomResumeLatex({
                 fullName: state.present.data.personal.fullName,
                 email: state.present.data.personal.email,
@@ -620,31 +634,57 @@ const resumeHistorySlice = createSlice({
       const fresh = ensureDocFiles(INITIAL_RESUME_DOCUMENT);
       fresh.id = state.present.id;
       fresh.title = state.present.title;
-      fresh.documentKind = 'resume';
+      fresh.documentKind = state.present.documentKind || 'document';
       fresh.template = state.present.template;
       fresh.data.personal.photoUrl = state.present.data.personal.photoUrl;
       pushSnapshot(state, fresh, false);
     },
 
+    setProjectEntryFile(state, action: PayloadAction<string>) {
+      const nextEntry = normalizeProjectPath(action.payload);
+      if (!nextEntry) return;
+      const curDoc = JSON.parse(JSON.stringify(current(state.present))) as ResumeDocument;
+      const exists = (curDoc.files ?? []).some(
+        (f) => normalizeProjectPath(f.path) === nextEntry && !isProjectImageFile(f),
+      );
+      if (!exists) return;
+      pushSnapshot(
+        state,
+        {
+          ...curDoc,
+          entryFile: nextEntry,
+          updatedAt: new Date().toISOString(),
+        },
+        false,
+      );
+    },
+
     startBlankCustomProject(
       state,
-      action: PayloadAction<{ documentKind: 'resume' | 'cover-letter' }>,
+      action: PayloadAction<{ documentKind?: DocumentKind }>,
     ) {
-      const kind = action.payload.documentKind;
-      const entry = kind === 'cover-letter' ? COVER_LETTER_ENTRY_FILE : DEFAULT_ENTRY_FILE;
+      const kind = action.payload.documentKind || 'document';
+      const entry = DEFAULT_ENTRY_FILE;
       const personal = state.present.data.personal;
       const source =
         kind === 'cover-letter'
           ? buildBlankCustomCoverLetterLatex({ fullName: personal.fullName, email: personal.email })
-          : buildBlankCustomResumeLatex({ fullName: personal.fullName, email: personal.email });
+          : kind === 'resume'
+            ? buildBlankCustomResumeLatex({ fullName: personal.fullName, email: personal.email })
+            : buildBlankMainTexLatex({ title: state.present.title });
       const blankDoc: ResumeDocument = {
         ...ensureDocFiles(INITIAL_RESUME_DOCUMENT),
         id: state.present.id,
         title: state.present.title,
         documentKind: kind,
-        template: kind === 'cover-letter' ? 'custom-cover-letter' : 'custom-latex',
+        template:
+          kind === 'cover-letter'
+            ? 'custom-cover-letter'
+            : kind === 'resume'
+              ? 'custom-latex'
+              : 'blank',
         entryFile: entry,
-        folders: ['sections'],
+        folders: [],
         files: [{ path: entry, content: source }],
         data: {
           ...INITIAL_RESUME_DOCUMENT.data,
@@ -800,6 +840,7 @@ export const {
   renameProjectFolder,
   deleteProjectFile,
   deleteProjectFolder,
+  setProjectEntryFile,
   includeFileInEntry,
   splitEntryIntoSectionFiles,
   updateResumeTitle,

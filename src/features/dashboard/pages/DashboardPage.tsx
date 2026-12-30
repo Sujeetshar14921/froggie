@@ -120,18 +120,19 @@ export function DashboardPage() {
   };
 
   const handleCreateNewBlank = async () => {
-    const firstName = (user?.name ?? 'User').split(' ')[0] || 'Resume';
+    const firstName = (user?.name ?? 'Froggie').split(' ')[0] || 'Froggie';
     try {
       const created = await createResume({
-        title: `${firstName}_Resume_${allResumes.length + 1}`,
-        template: 'classic',
+        title: `${firstName}_Document_${allResumes.length + 1}`,
+        template: 'blank',
+        documentKind: 'document',
       }).unwrap();
-      dispatch(showToast({ message: `Created "${created.title}"`, variant: 'success' }));
+      dispatch(showToast({ message: `Created blank main.tex project "${created.title}"`, variant: 'success' }));
       navigate(
         `/resume?id=${encodeURIComponent(created.id)}&file=${encodeURIComponent(created.entryFile || DEFAULT_ENTRY_FILE)}`,
       );
     } catch {
-      dispatch(showToast({ message: 'Unable to create resume project.', variant: 'error' }));
+      dispatch(showToast({ message: 'Unable to create blank LaTeX document.', variant: 'error' }));
     }
   };
 

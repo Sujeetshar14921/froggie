@@ -44,6 +44,7 @@ import {
 import { AlertBanner } from '@/shared/ui/AlertBanner';
 import { Button } from '@/shared/ui/Button';
 import { ErrorBoundary } from '@/shared/ui/ErrorBoundary';
+import { WorkspaceShell } from '@/shared/layout/WorkspaceShell';
 import {
   MIN_LOADING_DURATION_MS,
   useMinimumLoading,
@@ -586,11 +587,23 @@ export function ResumeEditorPage() {
   );
 
   if (showWorkspaceLoader) {
-    return <WorkspaceSkeleton />;
+    return (
+      <WorkspaceShell
+        activeResumeId={requestedResumeId}
+        fullBleed
+        hideNavbar
+      >
+        <WorkspaceSkeleton />
+      </WorkspaceShell>
+    );
   }
 
   return (
-    <>
+    <WorkspaceShell
+      activeResumeId={present.id || requestedResumeId}
+      fullBleed
+      hideNavbar
+    >
       {isError ? (
         <div className="p-gutter-md bg-light-surface dark:bg-dark-surface">
           <AlertBanner
@@ -878,6 +891,6 @@ export function ResumeEditorPage() {
           />
         </Suspense>
       ) : null}
-    </>
+    </WorkspaceShell>
   );
 }

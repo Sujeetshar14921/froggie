@@ -133,7 +133,16 @@ export interface ResumeFormValues {
   custom: CustomSectionItem[];
 }
 
-export type DocumentKind = 'resume' | 'cover-letter' | (string & {});
+export type DocumentKind =
+  | 'resume'
+  | 'cover-letter'
+  | 'research-paper'
+  | 'book'
+  | 'academic'
+  | 'presentation'
+  | 'certificate'
+  | 'document'
+  | (string & {});
 
 export interface ResumeDocument {
   id: string;

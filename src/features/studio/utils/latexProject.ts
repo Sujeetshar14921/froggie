@@ -5,12 +5,20 @@ import type {
   ResumeDocument,
 } from '@/features/studio/types/resume';
 import {
+  ACADEMIC_ENTRY_FILE,
+  BOOK_ENTRY_FILE,
+  CERTIFICATE_ENTRY_FILE,
   COVER_LETTER_ENTRY_FILE,
   DEFAULT_ENTRY_FILE,
+  deriveFoldersFromFiles,
   ENTRY_FILE_TO_DOCUMENT_TYPE,
+  getDocumentKindLabel,
   getEntryFileBasename,
   inferDocumentKind,
+  MAIN_ENTRY_FILE,
   normalizeProjectPath,
+  PRESENTATION_ENTRY_FILE,
+  RESEARCH_PAPER_ENTRY_FILE,
   resolveDocumentKindFromEntryFile,
   RESUME_ENTRY_FILE,
 } from './documentKind';
@@ -21,12 +29,20 @@ import {
 import { getSectionDisplayLabel } from './sectionStatus';
 
 export {
+  ACADEMIC_ENTRY_FILE,
+  BOOK_ENTRY_FILE,
+  CERTIFICATE_ENTRY_FILE,
   COVER_LETTER_ENTRY_FILE,
   DEFAULT_ENTRY_FILE,
+  deriveFoldersFromFiles,
   ENTRY_FILE_TO_DOCUMENT_TYPE,
+  getDocumentKindLabel,
   getEntryFileBasename,
   inferDocumentKind,
+  MAIN_ENTRY_FILE,
   normalizeProjectPath,
+  PRESENTATION_ENTRY_FILE,
+  RESEARCH_PAPER_ENTRY_FILE,
   resolveDocumentKindFromEntryFile,
   RESUME_ENTRY_FILE,
 };
@@ -792,6 +808,32 @@ export function buildBlankCustomCoverLetterLatex(options?: {
     '',
     'Sincerely, \\\\[8pt]',
     `\\textbf{${name}}`,
+    '',
+    '\\end{document}',
+    '',
+  ].join('\n');
+}
+
+/** Clean minimal `main.tex` document starter with zero resume-specific sections or layout limits. */
+export function buildBlankMainTexLatex(options?: {
+  title?: string;
+}): string {
+  const rawTitle = options?.title?.trim() || 'Untitled Document';
+  const safeTitle = escapeTexInline(rawTitle.replace(/[_]+/g, ' '));
+  return [
+    `% Froggie AI Smart Studio: ${rawTitle}`,
+    '\\documentclass[10pt,a4paper]{article}',
+    '\\usepackage[margin=0.8in]{geometry}',
+    '\\usepackage{xcolor}',
+    '\\usepackage[hidelinks]{hyperref}',
+    '\\setlength{\\parindent}{0pt}',
+    '',
+    '\\begin{document}',
+    '',
+    `{\\fontsize{17}{21}\\selectfont\\sffamily ${safeTitle}}`,
+    '',
+    '\\vspace{6pt}',
+    'Write any LaTeX document here (article, notes, paper, book, certificate, resume, or letter).',
     '',
     '\\end{document}',
     '',

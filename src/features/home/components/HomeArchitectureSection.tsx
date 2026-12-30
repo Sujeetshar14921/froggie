@@ -58,7 +58,7 @@ export function HomeArchitectureSection() {
 
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 font-mono text-[12px]">
               <div className="flex-1 rounded-xl bg-white/[0.04] px-3.5 py-3 border border-white/10">
-                <div className="text-emerald-300">resume.tex</div>
+                <div className="text-emerald-300">main.tex</div>
                 <div className="text-[#98AE95] text-[11px] mt-0.5">+ classes + avatar.jpg</div>
               </div>
               <span

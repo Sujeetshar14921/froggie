@@ -1,7 +1,13 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useState } from 'react';
 import { buildApiUrl } from '@/shared/api/apiClient';
 import type { ServerTemplateItem } from '@/features/studio/types/resume';
 import { LatexPdfViewer } from '@/features/studio/components/LatexPdfViewer';
+
+function isExplicitRemoteThumbnail(url: string | undefined): url is string {
+  if (!url) return false;
+  const trimmed = url.trim();
+  return /^https?:\/\//i.test(trimmed) || /^data:image\//i.test(trimmed);
+}
 
 function useNearViewport() {
   const [node, setNode] = useState<HTMLDivElement | null>(null);
@@ -25,26 +31,54 @@ function useNearViewport() {
   return [setNode, seen] as const;
 }
 
+const MAX_PREVIEW_RETRIES = 2;
+
 export const TemplateThumbnail = memo(function TemplateThumbnail({
   tpl,
 }: {
   tpl: ServerTemplateItem;
 }) {
   const [ref, visible] = useNearViewport();
-  const [staticIdx, setStaticIdx] = useState(0);
-  const [pdfFailed, setPdfFailed] = useState(false);
+  const [remoteThumbFailed, setRemoteThumbFailed] = useState(false);
+  const [retryAttempt, setRetryAttempt] = useState(0);
+  const [waitingRetry, setWaitingRetry] = useState(false);
+  const [compileError, setCompileError] = useState<string | null>(null);
 
   useEffect(() => {
-    setStaticIdx(0);
-    setPdfFailed(false);
-  }, [tpl.id, tpl.thumbnailUrl]);
+    setRemoteThumbFailed(false);
+    setRetryAttempt(0);
+    setWaitingRetry(false);
+    setCompileError(null);
+  }, [tpl.id, tpl.thumbnailUrl, tpl.updatedAt]);
 
-  const staticCandidates = [
-    ...(tpl.thumbnailUrl ? [tpl.thumbnailUrl] : []),
-    `/template-thumbs/${encodeURIComponent(tpl.id)}.png`,
-  ];
-  const uniqueStatics = Array.from(new Set(staticCandidates));
-  const currentStatic = staticIdx < uniqueStatics.length ? uniqueStatics[staticIdx] : null;
+  useEffect(() => {
+    if (!waitingRetry) return;
+    const delayMs = 900 * (retryAttempt + 1);
+    const timer = window.setTimeout(() => {
+      setWaitingRetry(false);
+      setRetryAttempt((n) => n + 1);
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [waitingRetry, retryAttempt]);
+
+  const handlePdfError = useCallback(
+    (message?: string) => {
+      if (retryAttempt < MAX_PREVIEW_RETRIES) {
+        setWaitingRetry(true);
+        return;
+      }
+      setCompileError(message || 'LaTeX PDF preview could not compile.');
+    },
+    [retryAttempt],
+  );
+
+  const remoteThumb =
+    !remoteThumbFailed && isExplicitRemoteThumbnail(tpl.thumbnailUrl) ? tpl.thumbnailUrl : null;
+
+  const versionTag = encodeURIComponent(tpl.updatedAt || tpl.entryFile || 'seed');
+  const previewPdfUrl = buildApiUrl(
+    `/api/templates/${encodeURIComponent(tpl.id)}/preview.pdf?v=${versionTag}${retryAttempt > 0 ? `&r=${retryAttempt}` : ''}`,
+  );
 
   return (
     <div
@@ -53,31 +87,43 @@ export const TemplateThumbnail = memo(function TemplateThumbnail({
       className="pointer-events-none relative h-full w-full select-none overflow-hidden bg-white"
     >
       {visible ? (
-        currentStatic ? (
+        remoteThumb ? (
           <img
-            src={currentStatic}
+            src={remoteThumb}
             alt={tpl.name}
             loading="lazy"
-            onError={() => setStaticIdx((i) => i + 1)}
-            className="w-full h-full object-cover object-top"
+            onError={() => setRemoteThumbFailed(true)}
+            className="w-full h-full object-contain object-top bg-white"
           />
-        ) : !pdfFailed ? (
+        ) : waitingRetry ? (
+          <div className="h-full w-full flex flex-col items-center justify-center gap-2 bg-white p-4 text-center">
+            <span
+              className="material-symbols-outlined animate-spin text-[22px] text-emerald-600"
+              aria-hidden="true"
+            >
+              progress_activity
+            </span>
+            <span className="font-label text-[10px] text-slate-500">
+              Compiling real LaTeX PDF...
+            </span>
+          </div>
+        ) : compileError ? (
+          <div className="h-full w-full flex flex-col items-center justify-center gap-1.5 bg-rose-50/60 p-4 text-center text-rose-700">
+            <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+              error_outline
+            </span>
+            <span className="font-label text-[11px] font-semibold">LaTeX Compile Error</span>
+            <span className="font-body text-[10px] line-clamp-3 text-rose-600/90">
+              {compileError}
+            </span>
+          </div>
+        ) : (
           <LatexPdfViewer
             thumbnail
             maxPages={1}
-            pdfUrl={buildApiUrl(`/templates/${encodeURIComponent(tpl.id)}/preview.pdf`)}
-            onError={() => setPdfFailed(true)}
+            pdfUrl={previewPdfUrl}
+            onError={handlePdfError}
           />
-        ) : (
-          <div className="h-full w-full flex flex-col items-center justify-center p-3 text-center bg-slate-50 text-slate-600 gap-1.5">
-            <span
-              className="material-symbols-outlined text-[24px]"
-              style={{ color: tpl.accentHex || '#059669' }}
-            >
-              description
-            </span>
-            <span className="font-label text-[11px] font-medium line-clamp-2">{tpl.name}</span>
-          </div>
         )
       ) : null}
     </div>

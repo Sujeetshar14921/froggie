@@ -44,7 +44,7 @@ export function isInstantCommandCandidate(rawText: string): boolean {
     /\b(run|start|recheck|optimize|tailor|generate)\b.*\b(ats|all|full\s+resume|resume|cover\s*letter)\b/i.test(
       clean,
     ) ||
-    /\b(use|apply|pick|select|cover\s+letter|resume)\b.*\btemplates?\b/i.test(clean) ||
+    /\b(use|apply|pick|select|cover\s+letter|resume|research\s*paper|journal|book|academic|presentations?|slides?|decks?|certificates?|awards?|diplomas?)\b.*\btemplates?\b/i.test(clean) ||
     /\b(accent|country|language|bhasha)\b|\bspeak\s+in\s+(?:english|hinglish|hindi|spanish|french|german|japanese|tamil|telugu|bengali|marathi)\b/i.test(
       clean,
     ) ||

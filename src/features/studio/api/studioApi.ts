@@ -1,5 +1,6 @@
 import type { FixLatexAiRequest, FixLatexAiResponse } from '@/features/studio/types/ai';
 import type {
+  DocumentKind,
   ExportFormat,
   LatexCompileResult,
   ProjectFile,
@@ -102,7 +103,10 @@ export const studioApi = baseApi.injectEndpoints({
       invalidatesTags: ['GrowthAnalytics'],
     }),
 
-    createResume: builder.mutation<ResumeDocument, { title: string; template: TemplateId }>({
+    createResume: builder.mutation<
+      ResumeDocument,
+      { title: string; template?: TemplateId; documentKind?: DocumentKind }
+    >({
       async queryFn(payload) {
         try {
           const created = await createResumeInCache(payload);

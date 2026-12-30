@@ -10,4 +10,6 @@ export const STORAGE_KEYS = {
   aiVoiceGender: 'froggie_ai_voice_gender_v1',
   guestDraft: 'froggie_guest_draft_v1',
   copilotPanelSize: 'froggie_copilot_panel_size_v1',
+  copilotWidgetPos: 'froggie_copilot_widget_pos_v1',
+  proctorPanelPos: 'froggie_proctor_panel_pos_v1',
 } as const;

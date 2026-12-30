@@ -55,14 +55,14 @@ export function DashboardProjectsTable({
 
       {isLoading && !hasAnySavedResumes ? (
         <div className="p-gutter-xl text-center font-body text-body-sm text-light-on-surface-variant">
-          Loading your resume projects...
+          Loading your LaTeX projects...
         </div>
       ) : resumes.length === 0 ? (
         <div className="p-gutter-xl text-center flex flex-col items-center gap-gutter-sm font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
           <p>
             {searchQuery.trim()
-              ? `No resumes match "${searchQuery}". Clear search or create a new resume.`
-              : 'No resumes in your cloud workspace yet. Create your first LaTeX resume to begin.'}
+              ? `No projects match "${searchQuery}". Clear search or create a new blank document.`
+              : 'No documents in your cloud workspace yet. Create a blank main.tex project or pick a template.'}
           </p>
           {!searchQuery.trim() && (
             <div className="flex flex-wrap items-center justify-center gap-gutter-sm">
@@ -73,7 +73,7 @@ export function DashboardProjectsTable({
                 disabled={isCreating}
                 onClick={onCreateNew}
               >
-                Create Your First Resume
+                New Document (main.tex)
               </Button>
               <input
                 ref={emptyStateZipRef}

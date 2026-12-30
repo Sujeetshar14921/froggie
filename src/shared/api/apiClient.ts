@@ -278,6 +278,41 @@ export async function apiFetchJson<T>(
   return (await res.json()) as T;
 }
 
+export async function apiFetchArrayBuffer(
+  pathOrUrl: string,
+  signal?: AbortSignal,
+): Promise<ArrayBuffer> {
+  const url = buildApiUrl(pathOrUrl);
+  const execute = async (token: string | null) =>
+    fetch(url, {
+      method: 'GET',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      signal,
+    });
+
+  let token = await getValidAccessToken();
+  let res = await execute(token);
+
+  if (res.status === 401 && readStoredAuthBundle()?.session.refreshToken) {
+    const refreshed = await refreshStoredSession();
+    if (refreshed) {
+      token = refreshed.session.accessToken;
+      res = await execute(token);
+    }
+  }
+
+  if (!res.ok) {
+    const apiErr = await parseErrorResponse(res);
+    if (res.status === 401) {
+      clearStoredAuthBundle();
+      unauthorizedHandler?.();
+    }
+    throw apiErr;
+  }
+
+  return res.arrayBuffer();
+}
+
 export async function apiUploadFormData<T>(pathOrUrl: string, formData: FormData): Promise<T> {
   const url = buildApiUrl(pathOrUrl);
   const execute = async (token: string | null) =>

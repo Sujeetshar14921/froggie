@@ -15,6 +15,8 @@ import { WorkspaceNavbar } from './WorkspaceNavbar';
 interface WorkspaceShellProps {
   activeResumeId?: string;
   rightReserveClassName?: string;
+  fullBleed?: boolean;
+  hideNavbar?: boolean;
   children: ReactNode;
 }
 
@@ -30,6 +32,8 @@ interface RailNavItem {
 export function WorkspaceShell({
   activeResumeId = DEFAULT_RESUME_ID,
   rightReserveClassName,
+  fullBleed = false,
+  hideNavbar = false,
   children,
 }: WorkspaceShellProps) {
   const dispatch = useAppDispatch();
@@ -41,7 +45,12 @@ export function WorkspaceShell({
 
   const [logoutSession] = useLogoutSessionMutation();
 
-  const studioUrl = `/resume?id=${encodeURIComponent(activeResumeId || DEFAULT_RESUME_ID)}&file=${encodeURIComponent(DEFAULT_ENTRY_FILE)}`;
+  const studioEntryFile = useAppSelector((state) =>
+    state.resumeHistory.present.id === activeResumeId
+      ? state.resumeHistory.present.entryFile || DEFAULT_ENTRY_FILE
+      : DEFAULT_ENTRY_FILE,
+  );
+  const studioUrl = `/resume?id=${encodeURIComponent(activeResumeId || DEFAULT_RESUME_ID)}&file=${encodeURIComponent(studioEntryFile)}`;
 
   const handleSignOut = async () => {
     try {
@@ -167,11 +176,19 @@ export function WorkspaceShell({
   );
 
   return (
-    <div className="min-h-screen w-full flex bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface">
+    <div
+      className={cn(
+        fullBleed ? 'flex-1 h-full min-h-0 overflow-hidden' : 'min-h-screen',
+        'w-full flex bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface',
+      )}
+    >
       {/* Full-Height Far-Left Slim Feature Icon Rail */}
       <aside
         aria-label="Workspace features sidebar"
-        className="hidden sm:flex flex-col items-center justify-between w-14 shrink-0 sticky top-0 h-dvh border-r border-light-outline-variant/65 dark:border-dark-outline-variant/65 bg-light-surface-container-low/80 dark:bg-dark-surface-container-low/80 py-3 z-40"
+        className={cn(
+          'hidden sm:flex flex-col items-center justify-between w-14 shrink-0 border-r border-light-outline-variant/65 dark:border-dark-outline-variant/65 bg-light-surface-container-low/80 dark:bg-dark-surface-container-low/80 py-3 z-40',
+          fullBleed ? 'h-full' : 'sticky top-0 h-dvh',
+        )}
       >
         <nav className="flex flex-col items-center gap-1.5 w-full px-1.5">
           {renderRailButton(homeItem)}
@@ -206,13 +223,20 @@ export function WorkspaceShell({
       </aside>
 
       {/* Main Column: Top Navbar + Page Content Aligned Identically */}
-      <div className="flex-1 min-w-0 flex flex-col min-h-screen">
-        <WorkspaceNavbar rightReserveClassName={rightReserveClassName} />
+      <div
+        className={cn(
+          'flex-1 min-w-0 flex flex-col',
+          fullBleed ? 'min-h-0 h-full overflow-hidden' : 'min-h-screen',
+        )}
+      >
+        {!hideNavbar ? (
+          <WorkspaceNavbar rightReserveClassName={rightReserveClassName} />
+        ) : null}
 
         {/* Mobile Slim Feature Icon Strip */}
         <nav
           aria-label="Workspace features"
-          className="sm:hidden border-b border-light-outline-variant/65 dark:border-dark-outline-variant/65 bg-light-surface-container-low/80 dark:bg-dark-surface-container-low/80 px-2 py-1.5 flex items-center justify-around gap-1"
+          className="sm:hidden shrink-0 border-b border-light-outline-variant/65 dark:border-dark-outline-variant/65 bg-light-surface-container-low/80 dark:bg-dark-surface-container-low/80 px-2 py-1.5 flex items-center justify-around gap-1"
         >
           {mobileItems.map((item) => (
             <Link
@@ -252,7 +276,14 @@ export function WorkspaceShell({
           ) : null}
         </nav>
 
-        <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6 flex flex-col">
+        <div
+          className={cn(
+            'flex-1 w-full flex flex-col',
+            fullBleed
+              ? 'min-h-0 overflow-hidden'
+              : 'max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6',
+          )}
+        >
           {children}
         </div>
       </div>

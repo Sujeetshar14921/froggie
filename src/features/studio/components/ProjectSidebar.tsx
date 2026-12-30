@@ -18,6 +18,7 @@ import {
   includeFileInEntry,
   renameProjectFile,
   renameProjectFolder,
+  setProjectEntryFile,
   updatePhotoUrl,
   upsertProjectImages,
 } from '@/features/studio/store/resumeHistorySlice';
@@ -142,7 +143,7 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
 
   const files = useMemo(() => present.files ?? [], [present.files]);
   const folders = useMemo(
-    () => (present.folders && present.folders.length > 0 ? present.folders : ['sections']),
+    () => (Array.isArray(present.folders) ? present.folders : []),
     [present.folders],
   );
   const entryFile = present.entryFile || DEFAULT_ENTRY_FILE;
@@ -880,6 +881,27 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
                 </span>
                 <span>Rename</span>
               </button>
+
+              {contextMenu.path !== entryFile &&
+              contextMenu.kind === 'file' &&
+              /\.tex$/i.test(contextMenu.path) ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const targetPath = contextMenu.path;
+                    setContextMenu(null);
+                    dispatch(setProjectEntryFile(targetPath));
+                    dispatch(showToast({ message: `Set ${targetPath} as main entry file`, variant: 'success' }));
+                  }}
+                  className="w-full text-left px-3 py-1.5 flex items-center gap-2 hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+                >
+                  <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                    star
+                  </span>
+                  <span>Set as Main File</span>
+                </button>
+              ) : null}
 
               {contextMenu.path !== entryFile ? (
                 <button

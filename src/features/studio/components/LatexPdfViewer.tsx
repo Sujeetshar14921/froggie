@@ -1,9 +1,30 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { getValidAccessToken } from '@/shared/api/apiClient';
+import { apiFetchArrayBuffer } from '@/shared/api/apiClient';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+const MAX_PDF_URL_CACHE_ENTRIES = 100;
+const pdfBytesCache = new Map<string, Uint8Array>();
+
+function getCachedPdfBytes(url: string): Uint8Array | undefined {
+  const cached = pdfBytesCache.get(url);
+  if (!cached) return undefined;
+  pdfBytesCache.delete(url);
+  pdfBytesCache.set(url, cached);
+  return cached;
+}
+
+function storeCachedPdfBytes(url: string, bytes: Uint8Array): void {
+  if (pdfBytesCache.has(url)) {
+    pdfBytesCache.delete(url);
+  } else if (pdfBytesCache.size >= MAX_PDF_URL_CACHE_ENTRIES) {
+    const oldestKey = pdfBytesCache.keys().next().value;
+    if (oldestKey) pdfBytesCache.delete(oldestKey);
+  }
+  pdfBytesCache.set(url, bytes);
+}
 
 interface PdfLinkHotspot {
   id: string;
@@ -28,7 +49,7 @@ interface LatexPdfViewerProps {
   thumbnail?: boolean;
   maxPages?: number;
   onPageCountChange?: (count: number) => void;
-  onError?: () => void;
+  onError?: (message?: string) => void;
   className?: string;
 }
 
@@ -155,7 +176,7 @@ function PdfPageCanvas({
   return (
     <canvas
       ref={canvasRef}
-      className={thumbnail ? 'block w-full h-full object-cover object-top' : 'block w-full h-auto'}
+      className={thumbnail ? 'block w-full h-full object-contain object-top' : 'block w-full h-auto'}
     />
   );
 }
@@ -171,25 +192,28 @@ export const LatexPdfViewer = memo(function LatexPdfViewer({
   onError,
   className = '',
 }: LatexPdfViewerProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [containerWidth, setContainerWidth] = useState(thumbnail ? 240 : 620);
+  const [containerEl, setContainerEl] = useState<HTMLDivElement | null>(null);
+  const [containerWidth, setContainerWidth] = useState(thumbnail ? 360 : 620);
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [pagesMeta, setPagesMeta] = useState<RenderedPageState[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const onErrorRef = useRef(onError);
+  const onPageCountChangeRef = useRef(onPageCountChange);
+  onErrorRef.current = onError;
+  onPageCountChangeRef.current = onPageCountChange;
 
   useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
+    if (!containerEl) return;
     const measure = () => {
-      const nextWidth = Math.floor(el.clientWidth);
+      const nextWidth = Math.floor(containerEl.clientWidth);
       if (nextWidth > 0) setContainerWidth(nextWidth);
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
-    observer.observe(el);
+    observer.observe(containerEl);
     return () => observer.disconnect();
-  }, []);
+  }, [containerEl]);
 
   const decodedBytes = useMemo(() => {
     if (!pdfBase64) return null;
@@ -210,20 +234,26 @@ export const LatexPdfViewer = memo(function LatexPdfViewer({
 
     let cancelled = false;
     let activeTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
+    const abortController = new AbortController();
 
     const loadPdf = async () => {
       setLoadError(null);
+      setPdfDoc(null);
+      setPagesMeta([]);
       try {
         if (decodedBytes) {
           activeTask = pdfjsLib.getDocument({ data: decodedBytes.slice() });
-        } else {
-          const token = await getValidAccessToken();
-          if (cancelled) return;
-          activeTask = pdfjsLib.getDocument({
-            url: pdfUrl!,
-            ...(token ? { httpHeaders: { Authorization: `Bearer ${token}` } } : {}),
-          });
+        } else if (pdfUrl) {
+          let bytes = getCachedPdfBytes(pdfUrl);
+          if (!bytes) {
+            const buffer = await apiFetchArrayBuffer(pdfUrl, abortController.signal);
+            if (cancelled) return;
+            bytes = new Uint8Array(buffer);
+            storeCachedPdfBytes(pdfUrl, bytes);
+          }
+          activeTask = pdfjsLib.getDocument({ data: bytes.slice() });
         }
+        if (!activeTask) return;
         const doc = await activeTask.promise;
         if (cancelled) {
           void activeTask.destroy();
@@ -231,7 +261,7 @@ export const LatexPdfViewer = memo(function LatexPdfViewer({
         }
         setPdfDoc(doc);
         const total = doc.numPages;
-        onPageCountChange?.(total);
+        onPageCountChangeRef.current?.(total);
         const renderCount = maxPages ? Math.min(total, maxPages) : total;
         setPagesMeta(
           Array.from({ length: renderCount }, (_, idx) => ({
@@ -241,11 +271,12 @@ export const LatexPdfViewer = memo(function LatexPdfViewer({
           })),
         );
       } catch (err) {
-        if (cancelled) return;
+        if (cancelled || abortController.signal.aborted) return;
+        const msg = err instanceof Error ? err.message : 'Unable to render compiled PDF.';
         setPdfDoc(null);
         setPagesMeta([]);
-        setLoadError(err instanceof Error ? err.message : 'Unable to render compiled PDF.');
-        onError?.();
+        setLoadError(msg);
+        onErrorRef.current?.(msg);
       }
     };
 
@@ -253,12 +284,13 @@ export const LatexPdfViewer = memo(function LatexPdfViewer({
 
     return () => {
       cancelled = true;
+      abortController.abort();
       void activeTask?.destroy();
     };
-  }, [decodedBytes, pdfUrl, maxPages, onPageCountChange, onError]);
+  }, [decodedBytes, pdfUrl, maxPages]);
 
-  const handlePageRendered = useMemo(
-    () => (pageNum: number, aspectRatio: number, links: PdfLinkHotspot[]) => {
+  const handlePageRendered = useCallback(
+    (pageNum: number, aspectRatio: number, links: PdfLinkHotspot[]) => {
       setPagesMeta((prev) =>
         prev.map((item) =>
           item.pageNumber === pageNum ? { ...item, aspectRatio, links } : item,
@@ -271,7 +303,7 @@ export const LatexPdfViewer = memo(function LatexPdfViewer({
   // Target crisp A4 CSS width (~794px at 96dpi) scaled by user zoom while fitting small panes cleanly
   const displayWidthPx = useMemo(() => {
     if (thumbnail) {
-      return Math.max(120, containerWidth);
+      return Math.max(360, containerWidth);
     }
     const baseAtZoom = Math.round(794 * (zoom / 100));
     return Math.max(240, Math.min(baseAtZoom, Math.max(280, containerWidth - 8)));
@@ -280,7 +312,7 @@ export const LatexPdfViewer = memo(function LatexPdfViewer({
   if (loadError) {
     return (
       <div
-        ref={containerRef}
+        ref={setContainerEl}
         className={`w-full flex flex-col items-center justify-center p-6 text-center text-light-on-surface-variant dark:text-dark-on-surface-variant ${className}`}
       >
         <span className="material-symbols-outlined text-[28px] opacity-60 mb-2" aria-hidden="true">
@@ -294,7 +326,7 @@ export const LatexPdfViewer = memo(function LatexPdfViewer({
   if (!pdfDoc) {
     return (
       <div
-        ref={containerRef}
+        ref={setContainerEl}
         className={
           thumbnail
             ? `w-full h-full bg-white ${className}`
@@ -310,7 +342,14 @@ export const LatexPdfViewer = memo(function LatexPdfViewer({
               Press Compile (Ctrl+Enter) to generate TeX PDF preview
             </span>
           </div>
-        ) : null}
+        ) : (
+          <div className="h-full w-full flex flex-col items-center justify-center gap-2 bg-slate-50/90 animate-pulse p-4 text-center">
+            <span className="material-symbols-outlined text-[24px] text-slate-400" aria-hidden="true">
+              picture_as_pdf
+            </span>
+            <span className="font-label text-[10px] text-slate-500">Rendering preview...</span>
+          </div>
+        )}
       </div>
     );
   }
@@ -318,7 +357,7 @@ export const LatexPdfViewer = memo(function LatexPdfViewer({
   if (thumbnail) {
     const first = pagesMeta[0];
     return (
-      <div ref={containerRef} className={`relative w-full h-full overflow-hidden bg-white ${className}`}>
+      <div ref={setContainerEl} className={`relative w-full h-full overflow-hidden bg-white ${className}`}>
         {first ? (
           <PdfPageCanvas
             pdfDoc={pdfDoc}
@@ -336,7 +375,7 @@ export const LatexPdfViewer = memo(function LatexPdfViewer({
 
   return (
     <div
-      ref={containerRef}
+      ref={setContainerEl}
       className={`w-full flex flex-col items-center gap-gutter-xl select-text ${className}`}
     >
       {pagesMeta.map((pageState) => (

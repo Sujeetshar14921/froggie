@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { STORAGE_KEYS } from '@/shared/constants/storageKeys';
+import { useFloatingDragPosition } from '@/shared/hooks/useFloatingDragPosition';
 import { subscribePageCommands, type FroggiePageCommand } from '@/shared/utils/voiceCommandBus';
 import { Button } from '@/shared/ui/Button';
 import { ErrorBoundary } from '@/shared/ui/ErrorBoundary';
@@ -197,6 +199,22 @@ export function AiInterviewerPage() {
     },
     onProctorWarning: handleProctorWarning,
   });
+
+  const proctorDrag = useFloatingDragPosition({
+    anchor: 'top-right',
+    storageKey: STORAGE_KEYS.proctorPanelPos,
+    margin: 10,
+  });
+
+  useLayoutEffect(() => {
+    proctorDrag.reclampToViewport();
+  }, [
+    phase,
+    media.cameraStatus,
+    media.activeWarningAlert,
+    media.proctorEvents.length,
+    proctorDrag.reclampToViewport,
+  ]);
 
   // Auto-speak newest AI turn when Voice mode + autoSpeak are enabled
   const lastSpokenEntryIdRef = useRef<string>('');
@@ -699,9 +717,14 @@ export function AiInterviewerPage() {
           </div>
         </header>
 
-        {/* Top-Right Camera & Motion Proctor HUD */}
+        {/* Top-Right Camera & Motion Proctor HUD (Movable Drag & Drop) */}
         {phase !== 'completed' && (
-          <div className="fixed top-2.5 right-2.5 sm:top-3 sm:right-3 z-40 w-[184px] sm:w-60">
+          <div
+            ref={proctorDrag.containerRef}
+            style={proctorDrag.style}
+            onClickCapture={proctorDrag.suppressClickIfDragged}
+            className="fixed top-2.5 right-2.5 sm:top-3 sm:right-3 z-40 w-[184px] sm:w-60"
+          >
             <ProctorCameraPanel
               proctoringEnabled={phase === 'live' ? Boolean(sessionConfig?.proctoringEnabled) : defaultProctoringEnabled}
               cameraStatus={media.cameraStatus}
@@ -715,6 +738,9 @@ export function AiInterviewerPage() {
               onDismissWarning={media.dismissWarningAlert}
               attachVideoElement={media.attachVideoElement}
               onRetryCamera={() => void media.startCamera()}
+              isDragging={proctorDrag.isDragging}
+              onDragPointerDown={(e) => proctorDrag.startDrag(e)}
+              onResetPosition={proctorDrag.resetPosition}
             />
           </div>
         )}
