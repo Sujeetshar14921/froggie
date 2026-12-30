@@ -192,6 +192,14 @@ const router = createBrowserRouter([
         ),
       },
       {
+        path: 'resume/:id',
+        element: withSuspense(
+          <RequireAuth>
+            <LazyResumeEditorPage />
+          </RequireAuth>,
+        ),
+      },
+      {
         path: 'templates',
         element: withSuspense(
           <RequireAuth>

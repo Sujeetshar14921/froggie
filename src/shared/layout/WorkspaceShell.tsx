@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { DEFAULT_RESUME_ID } from '@/features/studio/constants/initialResume';
+import { DEFAULT_ENTRY_FILE } from '@/features/studio/utils/latexProject';
 import { clearResumeMemoryCaches } from '@/features/studio/api/resumeStorageService';
 import { useAppDispatch, useAppSelector } from '@/app/store';
 import { useLogoutSessionMutation } from '@/features/auth/api/authApi';
@@ -40,7 +41,7 @@ export function WorkspaceShell({
 
   const [logoutSession] = useLogoutSessionMutation();
 
-  const studioUrl = `/resume?id=${encodeURIComponent(activeResumeId || DEFAULT_RESUME_ID)}&file=main.tex`;
+  const studioUrl = `/resume?id=${encodeURIComponent(activeResumeId || DEFAULT_RESUME_ID)}&file=${encodeURIComponent(DEFAULT_ENTRY_FILE)}`;
 
   const handleSignOut = async () => {
     try {

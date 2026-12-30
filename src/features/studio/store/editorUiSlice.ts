@@ -6,9 +6,10 @@ import type {
   ToastMessage,
 } from '@/features/studio/types/resume';
 import { DEFAULT_ENTRY_FILE, normalizeProjectPath } from '@/features/studio/utils/latexProject';
+import { STORAGE_KEYS } from '@/shared/constants/storageKeys';
 
-const THEME_STORAGE_KEY = 'froggie_theme_v1';
-const INVERT_PDF_STORAGE_KEY = 'froggie_invert_pdf_v1';
+const THEME_STORAGE_KEY = STORAGE_KEYS.theme;
+const INVERT_PDF_STORAGE_KEY = STORAGE_KEYS.invertPdf;
 
 function getInitialTheme(): ThemeMode {
   try {

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { subscribePageCommands, type FroggiePageCommand } from '@/shared/utils/voiceCommandBus';
 import { ErrorBoundary } from '@/shared/ui/ErrorBoundary';
 import { JobFormModal } from '@/features/jobs/components/JobFormModal';
 import { JobKanbanBoard } from '@/features/jobs/components/JobKanbanBoard';
@@ -293,6 +294,30 @@ export function JobsPage() {
     setEditingJob(null);
     setJobModalOpen(true);
   };
+
+  const jobsCmdRef = useRef<(cmd: Extract<FroggiePageCommand, { scope: 'jobs' }>) => void>(() => {});
+  jobsCmdRef.current = (cmd) => {
+    if (cmd.action === 'set_view') {
+      setViewMode(cmd.view);
+    } else if (cmd.action === 'set_filter') {
+      setFilterTab(cmd.tab);
+    } else if (cmd.action === 'search') {
+      setSearchQuery(cmd.query);
+    } else if (cmd.action === 'open_add_modal') {
+      openAddJobModal();
+    } else if (cmd.action === 'quick_add') {
+      void handleQuickAdd({
+        company: cmd.company,
+        role: cmd.role,
+        resumeId: resumes[0]?.id ?? '',
+        openSchedulerAfter: false,
+      });
+    }
+  };
+
+  useEffect(() => {
+    return subscribePageCommands('jobs', (cmd) => jobsCmdRef.current(cmd));
+  }, []);
 
   const openEditJobModal = (job: JobApplication) => {
     setEditingJob(job);

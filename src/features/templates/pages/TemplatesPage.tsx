@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { subscribePageCommands, type FroggiePageCommand } from '@/shared/utils/voiceCommandBus';
 import { Button } from '@/shared/ui/Button';
 import { ErrorBoundary } from '@/shared/ui/ErrorBoundary';
 import { WorkspaceShell } from '@/shared/layout/WorkspaceShell';
@@ -21,7 +22,7 @@ import type { DocumentKind, ServerTemplateItem } from '@/features/studio/types/r
 export function TemplatesPage() {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const requestedKindParam = searchParams.get('kind');
   const initialKind: DocumentKind =
@@ -123,6 +124,52 @@ export function TemplatesPage() {
       dispatch(showToast({ message: 'Unable to create project from template.', variant: 'error' }));
     }
   };
+
+  const templatesCmdRef = useRef<(cmd: Extract<FroggiePageCommand, { scope: 'templates' }>) => void>(() => {});
+  templatesCmdRef.current = (cmd) => {
+    if (cmd.action === 'set_kind') {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (cmd.kind === 'cover-letter') next.set('kind', 'cover-letter');
+          else next.delete('kind');
+          return next;
+        },
+        { replace: true },
+      );
+    } else if (cmd.action === 'create_blank') {
+      void handleQuickNewBlank();
+    } else if (cmd.action === 'use_template') {
+      const q = cmd.query.trim().toLowerCase();
+      const ordinalIdx =
+        q === 'first' || q === '1st' || q === '1'
+          ? 0
+          : q === 'second' || q === '2nd' || q === '2'
+            ? 1
+            : q === 'third' || q === '3rd' || q === '3'
+              ? 2
+              : -1;
+      const match =
+        ordinalIdx >= 0
+          ? serverTemplates[ordinalIdx]
+          : serverTemplates.find((t) => t.name.toLowerCase() === q || t.id.toLowerCase() === q) ??
+            serverTemplates.find((t) => t.name.toLowerCase().includes(q) || t.id.toLowerCase().includes(q));
+      if (match) {
+        void handleSelectTemplate(match);
+      } else {
+        dispatch(
+          showToast({
+            message: `No template matching "${cmd.query}" found — tap any preview to launch.`,
+            variant: 'warning',
+          }),
+        );
+      }
+    }
+  };
+
+  useEffect(() => {
+    return subscribePageCommands('templates', (cmd) => templatesCmdRef.current(cmd));
+  }, []);
 
   return (
     <ErrorBoundary variant="page" title="Templates page error">

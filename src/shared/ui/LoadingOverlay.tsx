@@ -3,28 +3,31 @@ import {
   useRef,
   useState,
 } from 'react';
-import { FrogMascot } from './FrogMascot';
 
-export const MIN_LOADING_DURATION_MS = 2000;
+export const MIN_LOADING_DURATION_MS = 0;
 
 interface LoadingOverlayProps {
   message: string;
 }
 
-function FrogLoader({ message }: LoadingOverlayProps) {
+function SpinnerLoader({ message }: { message?: string }) {
   return (
     <div className="flex flex-col items-center gap-3">
-      <FrogMascot className="w-44" />
-      <span className="font-label text-label-lg font-semibold text-light-on-surface dark:text-dark-on-surface">
-        {message}
-      </span>
+      <div
+        aria-hidden="true"
+        className="w-8 h-8 rounded-full border-[2.5px] border-light-primary/25 dark:border-dark-primary/25 border-t-light-primary dark:border-t-dark-primary animate-spin"
+      />
+      {message ? (
+        <span className="font-label text-label-md font-medium text-light-on-surface-variant dark:text-dark-on-surface-variant">
+          {message}
+        </span>
+      ) : null}
     </div>
   );
 }
 
 /**
- * Ensures main Froggie loader stays visible for at least `minDurationMs` (default 2s)
- * once activated so the mascot animation completes without flickering.
+ * Holds loading state for at least `minDurationMs` once activated to avoid brief flickers.
  */
 export function useMinimumLoading(
   isLoading: boolean,
@@ -72,13 +75,13 @@ export function LoadingOverlay({ message }: LoadingOverlayProps) {
       aria-live="polite"
       className="absolute inset-0 z-20 bg-light-surface/85 dark:bg-dark-surface/85 backdrop-blur-sm flex items-center justify-center"
     >
-      <FrogLoader message={message} />
+      <SpinnerLoader message={message} />
     </div>
   );
 }
 
 export function WorkspaceSkeleton({
-  message = 'Aapka workspace khul raha hai...',
+  message = 'Loading workspace...',
   fullscreen = true,
 }: {
   message?: string;
@@ -92,7 +95,7 @@ export function WorkspaceSkeleton({
         fullscreen ? 'min-h-screen' : 'min-h-[240px] h-full w-full rounded-xl'
       } flex items-center justify-center bg-light-surface dark:bg-dark-surface`}
     >
-      <FrogLoader message={message} />
+      <SpinnerLoader message={message} />
     </div>
   );
 }
@@ -108,7 +111,7 @@ export function MinimalSpinnerFallback({ fullscreen = true }: { fullscreen?: boo
           : 'min-h-[240px] h-full w-full rounded-xl flex items-center justify-center bg-light-surface-container-low/60 dark:bg-dark-surface-container-low/60'
       }
     >
-      <div className="w-7 h-7 rounded-full border-2 border-light-primary dark:border-dark-primary border-t-transparent animate-spin" />
+      <SpinnerLoader />
     </div>
   );
 }

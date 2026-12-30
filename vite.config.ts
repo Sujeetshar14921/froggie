@@ -26,6 +26,7 @@ export default defineConfig({
           vendor: ['react', 'react-dom', 'react-router-dom'],
           state: ['@reduxjs/toolkit', 'react-redux'],
           forms: ['react-hook-form'],
+          pdf: ['pdfjs-dist'],
         },
       },
     },

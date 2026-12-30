@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
+import { subscribePageCommands, type FroggiePageCommand } from '@/shared/utils/voiceCommandBus';
 import { DEFAULT_RESUME_ID } from '@/features/studio/constants/initialResume';
 import { useClickOutside } from '@/shared/hooks/useClickOutside';
 import { useKeyboardShortcuts } from '@/shared/hooks/useKeyboardShortcuts';
@@ -66,6 +67,7 @@ function computeDocSyncDigest(doc: {
   title: string;
   template: string;
   entryFile?: string;
+  folders?: string[];
   files?: Array<{ path: string; content: string }>;
   sectionOrder: string[];
   sectionLabels: Record<string, string>;
@@ -76,6 +78,7 @@ function computeDocSyncDigest(doc: {
     title: doc.title,
     template: doc.template,
     entryFile: doc.entryFile ?? DEFAULT_ENTRY_FILE,
+    folders: doc.folders ?? [],
     files: doc.files ?? [],
     sectionOrder: doc.sectionOrder,
     sectionLabels: doc.sectionLabels,
@@ -86,6 +89,7 @@ function computeDocSyncDigest(doc: {
 export function ResumeEditorPage() {
   const dispatch = useAppDispatch();
   const [searchParams, setSearchParams] = useSearchParams();
+  const { id: routeResumeId } = useParams<{ id?: string }>();
 
   const { activeFilePath, openFilePaths, mobileTab, guestModalOpen, isRefreshingPreview } =
     useAppSelector((state) => state.editorUi);
@@ -93,7 +97,8 @@ export function ResumeEditorPage() {
   const { present, latexSource, compiledLatexSource, needsAutoCompile, latexDiagnostic } =
     useAppSelector((state) => state.resumeHistory);
 
-  const requestedResumeId = searchParams.get('id') || present.id || DEFAULT_RESUME_ID;
+  const requestedResumeId =
+    searchParams.get('id') || routeResumeId || present.id || DEFAULT_RESUME_ID;
   const { data: cachedResume, isLoading, isError, refetch } = useGetResumeQuery(requestedResumeId);
   const { data: serverTemplates = [] } = useListServerTemplatesQuery();
   const [saveResume] = useSaveResumeMutation();
@@ -311,6 +316,87 @@ export function ResumeEditorPage() {
     if (!needsAutoCompile || isLoading || isRefreshingPreview) return;
     void handleCompileLatex({ silent: true });
   }, [needsAutoCompile, isLoading, isRefreshingPreview, handleCompileLatex]);
+
+  useEffect(() => {
+    const onCompileRequest = () => {
+      void handleCompileLatex();
+    };
+    window.addEventListener('froggie:compile-latex', onCompileRequest);
+    return () => window.removeEventListener('froggie:compile-latex', onCompileRequest);
+  }, [handleCompileLatex]);
+
+  const studioCmdRef = useRef<(cmd: Extract<FroggiePageCommand, { scope: 'studio' }>) => void>(() => {});
+  studioCmdRef.current = (cmd) => {
+    if (cmd.action === 'compile') {
+      void handleCompileLatex();
+    } else if (cmd.action === 'open_file') {
+      const q = normalizeProjectPath(cmd.query).toLowerCase();
+      const qStem = q.replace(/\.[^.]+$/, '').replace(/[\s_-]+/g, '');
+      const target =
+        projectFiles.find((f) => f.path.toLowerCase() === q) ??
+        projectFiles.find((f) => f.path.toLowerCase().endsWith(`/${q}`)) ??
+        projectFiles.find((f) => f.path.toLowerCase().includes(q)) ??
+        projectFiles.find((f) => {
+          const base = f.path.split('/').pop()?.toLowerCase() ?? '';
+          return base.replace(/\.[^.]+$/, '').replace(/[\s_-]+/g, '') === qStem;
+        });
+      if (target) {
+        const slash = target.path.lastIndexOf('/');
+        if (slash > 0) {
+          dispatch(setFolderExpanded({ folder: target.path.slice(0, slash), expanded: true }));
+        }
+        dispatch(setActiveFilePath(target.path));
+        dispatch(setMobileTab('edit'));
+        dispatch(showToast({ message: `Opened ${target.path}`, variant: 'success' }));
+      }
+    } else if (cmd.action === 'open_folder') {
+      const q = normalizeProjectPath(cmd.query).toLowerCase();
+      const knownFolders = new Set<string>(present.folders ?? []);
+      for (const f of projectFiles) {
+        const slash = f.path.lastIndexOf('/');
+        if (slash > 0) knownFolders.add(f.path.slice(0, slash));
+      }
+      const folderMatch =
+        Array.from(knownFolders).find((fd) => fd.toLowerCase() === q) ??
+        Array.from(knownFolders).find((fd) => fd.toLowerCase().endsWith(`/${q}`)) ??
+        Array.from(knownFolders).find((fd) => fd.toLowerCase().includes(q));
+      if (folderMatch) {
+        dispatch(setFolderExpanded({ folder: folderMatch, expanded: true }));
+        dispatch(setMobileTab('edit'));
+        dispatch(showToast({ message: `Opened folder ${folderMatch}/`, variant: 'success' }));
+      }
+    }
+  };
+
+  const studioExportCmdRef = useRef<(cmd: Extract<FroggiePageCommand, { scope: 'studio' }>) => void>(() => {});
+  studioExportCmdRef.current = (cmd) => {
+    if (cmd.action === 'export') {
+      handleExportRequest(cmd.format);
+    }
+  };
+
+  useEffect(() => {
+    return subscribePageCommands('studio', (cmd) => {
+      studioCmdRef.current(cmd);
+      studioExportCmdRef.current(cmd);
+    });
+  }, []);
+
+  const compileParamRef = useRef(false);
+  useEffect(() => {
+    if (searchParams.get('compile') === '1' && !isLoading && !compileParamRef.current) {
+      compileParamRef.current = true;
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete('compile');
+          return next;
+        },
+        { replace: true },
+      );
+      void handleCompileLatex();
+    }
+  }, [searchParams, setSearchParams, isLoading, handleCompileLatex]);
 
   useKeyboardShortcuts({
     isLatexMode: true,

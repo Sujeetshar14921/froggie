@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { subscribePageCommands, type FroggiePageCommand } from '@/shared/utils/voiceCommandBus';
 import { ErrorBoundary } from '@/shared/ui/ErrorBoundary';
 import { DashboardGrowthPanel } from '@/features/dashboard/components/DashboardGrowthPanel';
 import { DashboardHeader } from '@/features/dashboard/components/DashboardHeader';
@@ -227,6 +228,42 @@ export function DashboardPage() {
       dispatch(showToast({ message: 'Unable to download LaTeX .zip archive.', variant: 'error' }));
     }
   };
+
+  const dashboardCmdRef = useRef<(cmd: Extract<FroggiePageCommand, { scope: 'dashboard' }>) => void>(() => {});
+  dashboardCmdRef.current = (cmd) => {
+    const findDocByQuery = (query: string): ResumeDocument | undefined => {
+      const q = query.trim().toLowerCase();
+      if (!q) return allResumes[0];
+      return (
+        allResumes.find((r) => r.title.toLowerCase() === q) ??
+        allResumes.find((r) => r.title.toLowerCase().includes(q)) ??
+        allResumes[0]
+      );
+    };
+
+    if (cmd.action === 'set_filter_tab') {
+      setSidebarTab(cmd.tab);
+    } else if (cmd.action === 'search') {
+      setSearchQuery(cmd.query);
+    } else if (cmd.action === 'create_blank') {
+      void handleCreateNewBlank();
+    } else if (cmd.action === 'open_resume') {
+      const target = findDocByQuery(cmd.query);
+      if (!target) return;
+      if (cmd.target === 'ats') handleCheckAts(target.id);
+      else handleOpenEditor(target);
+    } else if (cmd.action === 'duplicate_resume') {
+      const target = findDocByQuery(cmd.query);
+      if (target) void handleDuplicate(target);
+    } else if (cmd.action === 'download_pdf') {
+      const target = findDocByQuery(cmd.query);
+      if (target) void handleDownloadPdf(target);
+    }
+  };
+
+  useEffect(() => {
+    return subscribePageCommands('dashboard', (cmd) => dashboardCmdRef.current(cmd));
+  }, []);
 
   return (
     <ErrorBoundary variant="page" title="Dashboard error">

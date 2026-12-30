@@ -12,6 +12,12 @@ const LazyGmailLoginModal = lazy(() =>
   import('@/features/auth/components/GmailLoginModal').then((m) => ({ default: m.GmailLoginModal })),
 );
 
+const LazyFroggieCopilotWidget = lazy(() =>
+  import('@/features/copilot/components/FroggieCopilotWidget').then((m) => ({
+    default: m.FroggieCopilotWidget,
+  })),
+);
+
 export function AppLayout() {
   const dispatch = useAppDispatch();
   const theme = useAppSelector((state) => state.editorUi.theme);
@@ -65,6 +71,11 @@ export function AppLayout() {
       {gmailModalOpen ? (
         <Suspense fallback={null}>
           <LazyGmailLoginModal />
+        </Suspense>
+      ) : null}
+      {isAuthenticated && user ? (
+        <Suspense fallback={null}>
+          <LazyFroggieCopilotWidget />
         </Suspense>
       ) : null}
       <ToastBanner />

@@ -3,6 +3,7 @@ import { setupListeners } from '@reduxjs/toolkit/query';
 import { useDispatch, useSelector } from 'react-redux';
 import atsReducer from '@/features/ats/store/atsSlice';
 import authReducer, { signOut } from '@/features/auth/store/authSlice';
+import copilotReducer from '@/features/copilot/store/copilotSlice';
 import aiReducer from '@/features/studio/store/aiSlice';
 import editorUiReducer from '@/features/studio/store/editorUiSlice';
 import resumeHistoryReducer from '@/features/studio/store/resumeHistorySlice';
@@ -15,6 +16,7 @@ export const store = configureStore({
     editorUi: editorUiReducer,
     resumeHistory: resumeHistoryReducer,
     ats: atsReducer,
+    copilot: copilotReducer,
     ai: aiReducer,
     [baseApi.reducerPath]: baseApi.reducer,
   },

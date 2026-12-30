@@ -1,8 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { transcribeVoiceClip } from '@/features/copilot/api/copilotApi';
 import {
   getSavedAiLanguage,
+  getSavedAiVoiceCountry,
+  getSavedAiVoiceGender,
+  resolveEffectiveSpeechLocale,
+  type AssistantCountryCode,
+  type AssistantVoiceGender,
   type InterviewerLangCode,
 } from '@/features/interviewer/constants/interviewLanguages';
+import {
+  AssistantSpeechController,
+  normalizeTextForSpeech,
+} from '@/shared/utils/assistantSpeech';
+import { VoiceCaptureEngine } from '@/shared/utils/voiceCaptureEngine';
 import type { ProctorEventItem, ProctorViolationType } from '@/features/interviewer/types';
 
 export type CameraStatus = 'off' | 'requesting' | 'active' | 'denied' | 'unsupported';
@@ -101,17 +112,13 @@ function playProctorBeep(critical: boolean): void {
 }
 
 export function stripSpeechMarkup(markdownText: string): string {
-  return markdownText
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/\*([^*]+)\*/g, '$1')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/[•→]/g, ', ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return normalizeTextForSpeech(markdownText);
 }
 
 interface UseInterviewerMediaOptions {
   initialLang?: InterviewerLangCode;
+  initialCountry?: AssistantCountryCode;
+  initialGender?: AssistantVoiceGender;
   sessionActive: boolean;
   proctoringEnabled: boolean;
   voiceConversationEnabled: boolean;
@@ -123,6 +130,8 @@ interface UseInterviewerMediaOptions {
 
 export function useInterviewerMedia({
   initialLang,
+  initialCountry,
+  initialGender,
   sessionActive,
   proctoringEnabled,
   voiceConversationEnabled,
@@ -134,6 +143,10 @@ export function useInterviewerMedia({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const voiceCaptureRef = useRef<VoiceCaptureEngine | null>(null);
+  const isListeningDesiredRef = useRef(false);
+  const isTranscribingRef = useRef(false);
+  const speechControllerRef = useRef<AssistantSpeechController>(new AssistantSpeechController());
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const faceDetectorRef = useRef<FaceDetectorLike | null>(null);
 
@@ -155,19 +168,33 @@ export function useInterviewerMedia({
   const [integrityScorePct, setIntegrityScorePct] = useState(100);
 
   const [lang, setLang] = useState<InterviewerLangCode>(() => getSavedAiLanguage(initialLang));
+  const [voiceCountry, setVoiceCountry] = useState<AssistantCountryCode>(() =>
+    getSavedAiVoiceCountry(initialCountry),
+  );
+  const [voiceGender, setVoiceGender] = useState<AssistantVoiceGender>(() =>
+    getSavedAiVoiceGender(initialGender),
+  );
 
   useEffect(() => {
-    if (initialLang) {
-      setLang(initialLang);
-    }
+    if (initialLang) setLang(initialLang);
   }, [initialLang]);
+
+  useEffect(() => {
+    if (initialCountry) setVoiceCountry(initialCountry);
+  }, [initialCountry]);
+
+  useEffect(() => {
+    if (initialGender) setVoiceGender(initialGender);
+  }, [initialGender]);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [interimText, setInterimText] = useState('');
   const [voiceError, setVoiceError] = useState<string | null>(null);
 
-  const isSpeechSupported = getSpeechRecognitionCtor() !== null;
+  const isSpeechSupported =
+    (typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia)) ||
+    getSpeechRecognitionCtor() !== null;
   const isTtsSupported = typeof window !== 'undefined' && 'speechSynthesis' in window;
 
   const activeRef = useRef(sessionActive);
@@ -320,14 +347,18 @@ export function useInterviewerMedia({
   }, []);
 
   const stopSpeaking = useCallback(() => {
-    if (isTtsSupported) {
-      window.speechSynthesis.cancel();
-    }
+    speechControllerRef.current.stop();
     isSpeakingRef.current = false;
     setIsSpeaking(false);
-  }, [isTtsSupported]);
+    voiceCaptureRef.current?.setPaused(
+      isBusyRef.current || isTranscribingRef.current,
+    );
+  }, []);
 
   const stopListening = useCallback(() => {
+    isListeningDesiredRef.current = false;
+    voiceCaptureRef.current?.stop();
+    voiceCaptureRef.current = null;
     const rec = recognitionRef.current;
     recognitionRef.current = null;
     if (rec) {
@@ -344,21 +375,30 @@ export function useInterviewerMedia({
     setInterimText('');
   }, []);
 
-  const startListening = useCallback(() => {
+  const startWebSpeechFallback = useCallback(() => {
     const Ctor = getSpeechRecognitionCtor();
     if (!Ctor) {
-      setVoiceError('Microphone dictation requires Chrome, Edge, or Safari Web Speech API.');
+      setVoiceError('Microphone permission denied or browser audio capture unavailable.');
       return;
     }
 
-    stopListening();
-    setVoiceError(null);
+    const prevRec = recognitionRef.current;
+    if (prevRec) {
+      prevRec.onresult = null;
+      prevRec.onerror = null;
+      prevRec.onend = null;
+      try {
+        prevRec.stop();
+      } catch {
+        // Ignore stop error
+      }
+    }
 
     try {
       const rec = new Ctor();
       rec.continuous = voiceLoopRef.current;
       rec.interimResults = true;
-      rec.lang = lang;
+      rec.lang = resolveEffectiveSpeechLocale(lang, voiceCountry);
 
       rec.onresult = (event) => {
         let interim = '';
@@ -411,9 +451,10 @@ export function useInterviewerMedia({
               voiceLoopRef.current &&
               !isSpeakingRef.current &&
               !isBusyRef.current &&
-              !recognitionRef.current
+              !recognitionRef.current &&
+              !voiceCaptureRef.current
             ) {
-              startListening();
+              startWebSpeechFallback();
             }
           }, 260);
         }
@@ -426,47 +467,130 @@ export function useInterviewerMedia({
       setVoiceError('Unable to start microphone capture.');
       setIsListening(false);
     }
-  }, [lang, stopListening]);
+  }, [lang, voiceCountry, stopListening]);
+
+  const startListening = useCallback(() => {
+    stopListening();
+    setVoiceError(null);
+    isListeningDesiredRef.current = true;
+
+    const engine = new VoiceCaptureEngine({
+      preRollMs: 600,
+      silenceHangoverMs: 1650,
+      minSpeechMs: 260,
+      onSpeechStateChange: (speaking) => {
+        if (speaking && isListeningDesiredRef.current) {
+          setInterimText('Hearing your answer...');
+        }
+      },
+      onUtteranceCaptured: (wavBlob) => {
+        if (!isListeningDesiredRef.current) return;
+        isTranscribingRef.current = true;
+        engine.setPaused(true);
+        setInterimText('Transcribing your speech with Whisper AI...');
+
+        const whisperLang =
+          lang === 'hinglish' || voiceCountry === 'IN'
+            ? undefined
+            : lang.split('-')[0] || undefined;
+
+        void transcribeVoiceClip(
+          wavBlob,
+          whisperLang,
+          'Technical software engineering mock interview response.',
+        )
+          .then((res) => {
+            const cleaned = res.text.trim();
+            setInterimText('');
+            if (!cleaned || /^[\s.,!?-]+$/.test(cleaned)) return;
+            if (!voiceLoopRef.current) {
+              stopListening();
+            }
+            void onFinalRef.current(cleaned);
+          })
+          .catch((err) => {
+            setInterimText('');
+            setVoiceError(
+              err instanceof Error ? err.message : 'Whisper transcription failed.',
+            );
+          })
+          .finally(() => {
+            isTranscribingRef.current = false;
+            engine.setPaused(isSpeakingRef.current || isBusyRef.current);
+          });
+      },
+    });
+
+    voiceCaptureRef.current = engine;
+    setIsListening(true);
+    engine.setPaused(isSpeakingRef.current || isBusyRef.current);
+
+    void engine.start().catch(() => {
+      if (voiceCaptureRef.current === engine) {
+        voiceCaptureRef.current = null;
+      }
+      engine.stop();
+      if (isListeningDesiredRef.current) {
+        startWebSpeechFallback();
+      }
+    });
+  }, [lang, voiceCountry, startWebSpeechFallback, stopListening]);
 
   useEffect(() => {
-    if (isListening && recognitionRef.current && recognitionRef.current.lang !== lang) {
-      startListening();
+    voiceCaptureRef.current?.setPaused(
+      isSpeaking || isBusyThinking || isTranscribingRef.current,
+    );
+  }, [isSpeaking, isBusyThinking]);
+
+  useEffect(() => {
+    const targetRecLang = resolveEffectiveSpeechLocale(lang, voiceCountry);
+    if (isListening && recognitionRef.current && recognitionRef.current.lang !== targetRecLang) {
+      startWebSpeechFallback();
     }
-  }, [isListening, lang, startListening]);
+  }, [isListening, lang, voiceCountry, startWebSpeechFallback]);
 
   const speak = useCallback(
     (text: string, langOverride?: InterviewerLangCode) => {
       if (!isTtsSupported || !text.trim()) return;
-      stopListening();
-      window.speechSynthesis.cancel();
+      if (voiceCaptureRef.current) {
+        voiceCaptureRef.current.setPaused(true);
+      } else if (recognitionRef.current) {
+        stopListening();
+      }
+      speechControllerRef.current.stop();
 
       const targetLang = langOverride ?? lang;
-      const utt = new SpeechSynthesisUtterance(stripSpeechMarkup(text));
-      utt.lang = targetLang;
-      utt.rate = 1.01;
-      const voices = window.speechSynthesis.getVoices();
-      const prefix = targetLang.slice(0, 2).toLowerCase();
-      const matched =
-        voices.find((v) => v.lang.toLowerCase() === targetLang.toLowerCase()) ??
-        voices.find((v) => v.lang.toLowerCase().startsWith(prefix));
-      if (matched) utt.voice = matched;
-
       isSpeakingRef.current = true;
       setIsSpeaking(true);
 
-      const handleDone = () => {
-        isSpeakingRef.current = false;
-        setIsSpeaking(false);
-        if (activeRef.current && voiceLoopRef.current && !isBusyRef.current) {
-          startListening();
-        }
-      };
-
-      utt.onend = handleDone;
-      utt.onerror = handleDone;
-      window.speechSynthesis.speak(utt);
+      void speechControllerRef.current.speak(
+        text,
+        {
+          language: targetLang,
+          country: voiceCountry,
+          gender: voiceGender,
+        },
+        {
+          onStart: () => {
+            isSpeakingRef.current = true;
+            setIsSpeaking(true);
+            voiceCaptureRef.current?.setPaused(true);
+          },
+          onEnd: () => {
+            isSpeakingRef.current = false;
+            setIsSpeaking(false);
+            if (activeRef.current && voiceLoopRef.current && !isBusyRef.current) {
+              if (voiceCaptureRef.current?.isRunning()) {
+                voiceCaptureRef.current.setPaused(false);
+              } else {
+                startListening();
+              }
+            }
+          },
+        },
+      );
     },
-    [isTtsSupported, lang, startListening, stopListening],
+    [isTtsSupported, lang, voiceCountry, voiceGender, startListening, stopListening],
   );
 
   // Automatic camera start/stop tied to active proctored interview session

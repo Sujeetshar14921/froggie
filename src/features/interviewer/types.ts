@@ -123,6 +123,8 @@ export interface GenerateInterviewRequest {
   difficulty: InterviewDifficulty;
   language?: string;
   languageLabel?: string;
+  voiceCountry?: string;
+  voiceGender?: 'female' | 'male';
   model: GroqModelId;
   sourceDoc?: ResumeDocument;
 }
@@ -136,6 +138,8 @@ export interface EvaluateInterviewTurnRequest {
   wantsTeachOrSkip: boolean;
   language?: string;
   languageLabel?: string;
+  voiceCountry?: string;
+  voiceGender?: 'female' | 'male';
   conversationHistory?: Array<{ speaker: string; text: string }>;
   nextQuestionPrompt?: string;
   model: GroqModelId;

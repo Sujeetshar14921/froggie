@@ -1,7 +1,8 @@
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import type { AiExecutionMode, GroqModelId } from '@/features/studio/types/ai';
+import { STORAGE_KEYS } from '@/shared/constants/storageKeys';
 
-const AI_MODEL_STORAGE_KEY = 'froggie_groq_model_v1';
+const AI_MODEL_STORAGE_KEY = STORAGE_KEYS.aiModel;
 
 function getInitialGroqModel(): GroqModelId {
   try {

@@ -17,9 +17,9 @@
       "purpose": "any maskable"
     },
     {
-      "src": "/froggie-logo.svg",
-      "sizes": "any",
-      "type": "image/svg+xml"
+      "src": "/froggie-logo.png",
+      "sizes": "256x256",
+      "type": "image/png"
     }
   ],
   "shortcuts": [

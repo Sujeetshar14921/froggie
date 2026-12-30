@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { subscribePageCommands, type FroggiePageCommand } from '@/shared/utils/voiceCommandBus';
 import { Button } from '@/shared/ui/Button';
 import { ErrorBoundary } from '@/shared/ui/ErrorBoundary';
 import { UserAvatar } from '@/shared/ui/UserAvatar';
@@ -8,14 +9,26 @@ import { DeleteAccountModal } from '@/features/settings/components/DeleteAccount
 import { ProfileEditorCard } from '@/features/settings/components/ProfileEditorCard';
 import {
   AI_LANGUAGE_STORAGE_KEY,
+  AI_VOICE_COUNTRY_STORAGE_KEY,
+  AI_VOICE_GENDER_STORAGE_KEY,
+  ASSISTANT_COUNTRIES,
+  getCountryMeta,
   getInterviewLanguageMeta,
   getSavedAiLanguage,
+  getSavedAiVoiceCountry,
+  getSavedAiVoiceGender,
   INTERVIEW_LANGUAGES,
   saveAiLanguageLocally,
+  saveAiVoiceCountryLocally,
+  saveAiVoiceGenderLocally,
+  type AssistantCountryCode,
+  type AssistantVoiceGender,
   type InterviewerLangCode,
 } from '@/features/interviewer/constants/interviewLanguages';
+import { AssistantSpeechController } from '@/shared/utils/assistantSpeech';
 import { DEFAULT_RESUME_ID } from '@/features/studio/constants/initialResume';
 import { clearResumeMemoryCaches } from '@/features/studio/api/resumeStorageService';
+import { STORAGE_KEYS } from '@/shared/constants/storageKeys';
 import { useAppDispatch, useAppSelector } from '@/app/store';
 import { useDeleteAccountMutation, useLogoutSessionMutation, useUpdateUserPreferencesMutation } from '@/features/auth/api/authApi';
 import { baseApi } from '@/shared/api/baseApi';
@@ -44,6 +57,13 @@ export function SettingsPage() {
   const [aiLanguage, setAiLanguage] = useState<InterviewerLangCode>(() =>
     getSavedAiLanguage(user?.preferences?.aiLanguage),
   );
+  const [aiVoiceCountry, setAiVoiceCountry] = useState<AssistantCountryCode>(() =>
+    getSavedAiVoiceCountry(user?.preferences?.aiVoiceCountry),
+  );
+  const [aiVoiceGender, setAiVoiceGender] = useState<AssistantVoiceGender>(() =>
+    getSavedAiVoiceGender(user?.preferences?.aiVoiceGender),
+  );
+  const [isTestingVoice, setIsTestingVoice] = useState(false);
 
   useEffect(() => {
     document.title = 'Settings — Froggie AI Smart Studio';
@@ -61,7 +81,21 @@ export function SettingsPage() {
       setAiLanguage(next);
       saveAiLanguageLocally(next);
     }
-  }, [user?.preferences?.aiLanguage]);
+    if (user?.preferences?.aiVoiceCountry) {
+      const nextCountry = getSavedAiVoiceCountry(user.preferences.aiVoiceCountry);
+      setAiVoiceCountry(nextCountry);
+      saveAiVoiceCountryLocally(nextCountry);
+    }
+    if (user?.preferences?.aiVoiceGender) {
+      const nextGender = getSavedAiVoiceGender(user.preferences.aiVoiceGender);
+      setAiVoiceGender(nextGender);
+      saveAiVoiceGenderLocally(nextGender);
+    }
+  }, [
+    user?.preferences?.aiLanguage,
+    user?.preferences?.aiVoiceCountry,
+    user?.preferences?.aiVoiceGender,
+  ]);
 
   const activeResumeId = savedResumes[0]?.id || DEFAULT_RESUME_ID;
 
@@ -118,6 +152,66 @@ export function SettingsPage() {
     }
   };
 
+  const handleChangeVoiceCountry = async (nextCountry: AssistantCountryCode) => {
+    setAiVoiceCountry(nextCountry);
+    saveAiVoiceCountryLocally(nextCountry);
+    const meta = getCountryMeta(nextCountry);
+    try {
+      const res = await updatePreferences({ aiVoiceCountry: nextCountry }).unwrap();
+      dispatch(setAuthenticatedUser(res.user));
+      dispatch(showToast({ message: `Saved accent country: ${meta.label}`, variant: 'success' }));
+    } catch {
+      dispatch(showToast({ message: `Applied ${meta.label} accent locally.`, variant: 'warning' }));
+    }
+  };
+
+  const handleChangeVoiceGender = async (nextGender: AssistantVoiceGender) => {
+    setAiVoiceGender(nextGender);
+    saveAiVoiceGenderLocally(nextGender);
+    try {
+      const res = await updatePreferences({ aiVoiceGender: nextGender }).unwrap();
+      dispatch(setAuthenticatedUser(res.user));
+      dispatch(
+        showToast({
+          message: `Saved assistant voice: ${nextGender === 'female' ? 'Female' : 'Male'}`,
+          variant: 'success',
+        }),
+      );
+    } catch {
+      dispatch(
+        showToast({
+          message: `Switched assistant voice to ${nextGender} locally.`,
+          variant: 'warning',
+        }),
+      );
+    }
+  };
+
+  const handleTestVoice = () => {
+    const ctrl = new AssistantSpeechController();
+    const countryMeta = getCountryMeta(aiVoiceCountry);
+    const sample =
+      aiLanguage === 'hi-IN'
+        ? `नमस्ते! मैं Froggie AI हूँ। Hello! Your resume and interview coach is ready in a warm ${countryMeta.accentHint}.`
+        : aiLanguage === 'hinglish'
+          ? `Hello! Main Froggie AI hoon, ready with your ${countryMeta.accentHint} to help you ace interviews and polish your resume!`
+          : `Hello there! I am Froggie, your AI assistant speaking cleanly in a friendly ${countryMeta.accentHint}. Let's build something awesome today!`;
+
+    setIsTestingVoice(true);
+    void ctrl.speak(
+      sample,
+      {
+        language: aiLanguage,
+        country: aiVoiceCountry,
+        gender: aiVoiceGender,
+      },
+      {
+        onStart: () => setIsTestingVoice(true),
+        onEnd: () => setIsTestingVoice(false),
+      },
+    );
+  };
+
   const handleSignOut = async () => {
     try {
       await logoutSession().unwrap();
@@ -138,8 +232,10 @@ export function SettingsPage() {
       clearResumeMemoryCaches();
       try {
         localStorage.removeItem(AI_LANGUAGE_STORAGE_KEY);
-        localStorage.removeItem('froggie_ai_model_v1');
-        sessionStorage.removeItem('froggie_guest_draft_v1');
+        localStorage.removeItem(AI_VOICE_COUNTRY_STORAGE_KEY);
+        localStorage.removeItem(AI_VOICE_GENDER_STORAGE_KEY);
+        localStorage.removeItem(STORAGE_KEYS.aiModel);
+        sessionStorage.removeItem(STORAGE_KEYS.guestDraft);
       } catch {
         // Ignore local storage cleanup errors
       }
@@ -161,6 +257,20 @@ export function SettingsPage() {
       setDeleteError(message);
     }
   };
+
+  const settingsCmdRef = useRef<(cmd: Extract<FroggiePageCommand, { scope: 'settings' }>) => void>(
+    () => {},
+  );
+  settingsCmdRef.current = (cmd) => {
+    if (cmd.action === 'set_language') void handleChangeAiLanguage(cmd.code);
+    else if (cmd.action === 'set_country') void handleChangeVoiceCountry(cmd.code);
+    else if (cmd.action === 'set_gender') void handleChangeVoiceGender(cmd.gender);
+    else if (cmd.action === 'test_voice') void handleTestVoice();
+    else if (cmd.action === 'toggle_notifications') void handleToggleNotifications();
+    else if (cmd.action === 'sign_out') void handleSignOut();
+  };
+
+  useEffect(() => subscribePageCommands('settings', (cmd) => settingsCmdRef.current(cmd)), []);
 
   return (
     <ErrorBoundary variant="page" title="Settings error">
@@ -209,34 +319,117 @@ export function SettingsPage() {
             </Button>
           </section>
 
-          {/* AI Language Card */}
-          <section className="rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
-            <div className="min-w-0 flex-1">
-              <h2 className="font-title text-title-lg">AI Language</h2>
-              <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                {getInterviewLanguageMeta(aiLanguage).sampleGreetingHint}
-              </p>
+          {/* Unified AI Assistant Voice, Language, Country Accent & Persona Card */}
+          <section className="rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-gutter-lg space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-title text-title-lg">AI Assistant Voice &amp; Accent</h2>
+                <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Applies identically to both <strong>AI Interviewer</strong> and <strong>Froggie Copilot</strong>.
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                icon={isTestingVoice ? 'graphic_eq' : 'volume_up'}
+                onClick={handleTestVoice}
+              >
+                {isTestingVoice ? 'Speaking...' : 'Test Voice'}
+              </Button>
             </div>
-            <div className="relative min-w-[210px]">
-              <select
-                aria-label="AI Language"
-                value={aiLanguage}
-                disabled={isSavingPrefs}
-                onChange={(e) => void handleChangeAiLanguage(e.target.value as InterviewerLangCode)}
-                className="w-full appearance-none rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface pl-3 pr-9 py-2 text-body-sm font-medium text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:outline-none cursor-pointer"
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium mb-1 text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Conversation Language
+                </label>
+                <div className="relative">
+                  <select
+                    aria-label="AI Language"
+                    value={aiLanguage}
+                    disabled={isSavingPrefs}
+                    onChange={(e) => void handleChangeAiLanguage(e.target.value as InterviewerLangCode)}
+                    className="w-full appearance-none rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface pl-3 pr-9 py-2 text-body-sm font-medium text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:outline-none cursor-pointer"
+                  >
+                    {INTERVIEW_LANGUAGES.map((l) => (
+                      <option key={l.code} value={l.code}>
+                        {l.label}
+                      </option>
+                    ))}
+                  </select>
+                  <span
+                    className="pointer-events-none material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant absolute right-2.5 top-1/2 -translate-y-1/2"
+                    aria-hidden="true"
+                  >
+                    expand_more
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium mb-1 text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                  Country / Voice Accent
+                </label>
+                <div className="relative">
+                  <select
+                    aria-label="Country Accent"
+                    value={aiVoiceCountry}
+                    disabled={isSavingPrefs}
+                    onChange={(e) => void handleChangeVoiceCountry(e.target.value as AssistantCountryCode)}
+                    className="w-full appearance-none rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface dark:bg-dark-surface pl-3 pr-9 py-2 text-body-sm font-medium text-light-on-surface dark:text-dark-on-surface focus:border-light-primary dark:focus:border-dark-primary focus:outline-none cursor-pointer"
+                  >
+                    {ASSISTANT_COUNTRIES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                  <span
+                    className="pointer-events-none material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant absolute right-2.5 top-1/2 -translate-y-1/2"
+                    aria-hidden="true"
+                  >
+                    expand_more
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                <span>{getInterviewLanguageMeta(aiLanguage).sampleGreetingHint}</span>{' '}
+                <span className="opacity-80">({getCountryMeta(aiVoiceCountry).accentHint})</span>
+              </div>
+
+              <div
+                role="group"
+                aria-label="Assistant Voice Gender"
+                className="inline-flex rounded-lg border border-light-outline-variant dark:border-dark-outline-variant p-0.5 bg-light-surface dark:bg-dark-surface"
               >
-                {INTERVIEW_LANGUAGES.map((l) => (
-                  <option key={l.code} value={l.code}>
-                    {l.label}
-                  </option>
-                ))}
-              </select>
-              <span
-                className="pointer-events-none material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant absolute right-2.5 top-1/2 -translate-y-1/2"
-                aria-hidden="true"
-              >
-                expand_more
-              </span>
+                <button
+                  type="button"
+                  disabled={isSavingPrefs}
+                  onClick={() => void handleChangeVoiceGender('female')}
+                  className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+                    aiVoiceGender === 'female'
+                      ? 'bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                  }`}
+                >
+                  Female Voice
+                </button>
+                <button
+                  type="button"
+                  disabled={isSavingPrefs}
+                  onClick={() => void handleChangeVoiceGender('male')}
+                  className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+                    aiVoiceGender === 'male'
+                      ? 'bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                  }`}
+                >
+                  Male Voice
+                </button>
+              </div>
             </div>
           </section>
 

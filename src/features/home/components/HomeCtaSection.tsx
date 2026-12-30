@@ -22,7 +22,7 @@ export function HomeCtaSection({ isAuthenticated }: HomeCtaSectionProps) {
           </h2>
 
           <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant max-w-lg leading-relaxed">
-            Jump straight into the LaTeX Studio as a guest or sign in free to save tailored resumes, run ATS checks, and track every interview round.
+            Sign in free to craft tailored LaTeX resumes, run ATS audits, practice voice AI mock interviews, and track every hiring round in one place.
           </p>
 
           <div className="flex flex-wrap items-center justify-center md:justify-start gap-3 pt-2">
@@ -30,7 +30,7 @@ export function HomeCtaSection({ isAuthenticated }: HomeCtaSectionProps) {
               to="/resume"
               className="inline-flex items-center gap-2 px-7 py-3 rounded-full bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary font-label text-label-lg font-semibold shadow-md hover:shadow-lg hover:-translate-y-0.5 transition-all"
             >
-              <span>Open Studio Free</span>
+              <span>{isAuthenticated ? 'Open Studio' : 'Start Free with Account'}</span>
               <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
                 arrow_forward
               </span>

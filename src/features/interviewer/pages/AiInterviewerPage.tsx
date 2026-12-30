@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { subscribePageCommands, type FroggiePageCommand } from '@/shared/utils/voiceCommandBus';
 import { Button } from '@/shared/ui/Button';
 import { ErrorBoundary } from '@/shared/ui/ErrorBoundary';
-import { AiAnimatedOrb, type AiOrbState } from '@/features/interviewer/components/AiAnimatedOrb';
+import type { AiOrbState } from '@/features/interviewer/components/AiAnimatedOrb';
 import {
-  InterviewSetupLobby,
-  type ResumeSourceTab,
-  type UploadedResumeState,
+  InterviewLiveSession,
+  type QuestionTurnState,
+} from '@/features/interviewer/components/InterviewLiveSession';
+import { InterviewReadyHero } from '@/features/interviewer/components/InterviewReadyHero';
+import type {
+  ResumeSourceTab,
+  UploadedResumeState,
 } from '@/features/interviewer/components/InterviewSetupLobby';
 import { InterviewTranscriptReport } from '@/features/interviewer/components/InterviewTranscriptReport';
 import { ProctorCameraPanel } from '@/features/interviewer/components/ProctorCameraPanel';
@@ -14,6 +19,8 @@ import { WorkspaceShell } from '@/shared/layout/WorkspaceShell';
 import {
   getInterviewLanguageMeta,
   getSavedAiLanguage,
+  getSavedAiVoiceCountry,
+  getSavedAiVoiceGender,
   type InterviewerLangCode,
 } from '@/features/interviewer/constants/interviewLanguages';
 import { DEFAULT_RESUME_ID } from '@/features/studio/constants/initialResume';
@@ -40,7 +47,6 @@ import type {
 import { cn } from '@/shared/utils/cn';
 
 type InterviewPhase = 'ready' | 'live' | 'completed';
-type QuestionTurnState = 'awaiting-answer' | 'evaluated' | 'coached';
 
 interface ActiveSessionConfig {
   resumeTitle: string;
@@ -59,6 +65,10 @@ function createTurnId(prefix: string): string {
 
 export function AiInterviewerPage() {
   const dispatch = useAppDispatch();
+  const [searchParams] = useSearchParams();
+  const urlResumeId = searchParams.get('resumeId')?.trim() || '';
+  const urlAutoStart = searchParams.get('autostart') === '1';
+
   const { present } = useAppSelector((state) => state.resumeHistory);
   const selectedModel = useAppSelector((state) => state.ai.selectedModel);
 
@@ -78,9 +88,10 @@ export function AiInterviewerPage() {
   // Pre-Interview Setup State
   const [sourceTab, setSourceTab] = useState<ResumeSourceTab>('saved');
   const [selectedResumeId, setSelectedResumeId] = useState<string>(
-    () => resumes[0]?.id ?? DEFAULT_RESUME_ID,
+    () => urlResumeId || resumes[0]?.id || DEFAULT_RESUME_ID,
   );
   const [uploadedFile, setUploadedFile] = useState<UploadedResumeState | null>(null);
+  const autoStartedParamRef = useRef(false);
 
   const defaultDifficulty: InterviewDifficulty = 'mid';
   const defaultChannelMode: InterviewChannelMode = 'voice-video';
@@ -131,10 +142,15 @@ export function AiInterviewerPage() {
   const hasResumeContent = activeResumeContext.corpus.length >= 20;
 
   useEffect(() => {
+    if (urlResumeId && savedResumes.some((r) => r.id === urlResumeId)) {
+      setSelectedResumeId(urlResumeId);
+      setSourceTab('saved');
+      return;
+    }
     if (savedResumes.length > 0 && !savedResumes.some((r) => r.id === selectedResumeId)) {
       setSelectedResumeId(savedResumes[0].id);
     }
-  }, [savedResumes, selectedResumeId]);
+  }, [savedResumes, selectedResumeId, urlResumeId]);
 
   useEffect(() => {
     document.title = 'AI Interviewer — Froggie AI Smart Studio';
@@ -164,9 +180,13 @@ export function AiInterviewerPage() {
 
   const authUser = useAppSelector((state) => state.auth.user);
   const preferredAiLanguage = getSavedAiLanguage(authUser?.preferences?.aiLanguage);
+  const preferredVoiceCountry = getSavedAiVoiceCountry(authUser?.preferences?.aiVoiceCountry);
+  const preferredVoiceGender = getSavedAiVoiceGender(authUser?.preferences?.aiVoiceGender);
 
   const media = useInterviewerMedia({
     initialLang: preferredAiLanguage,
+    initialCountry: preferredVoiceCountry,
+    initialGender: preferredVoiceGender,
     sessionActive: phase === 'live',
     proctoringEnabled: phase === 'live' ? Boolean(sessionConfig?.proctoringEnabled) : defaultProctoringEnabled,
     voiceConversationEnabled:
@@ -239,6 +259,8 @@ export function AiInterviewerPage() {
         difficulty: defaultDifficulty,
         language: langMeta.code,
         languageLabel: langMeta.promptLanguageName,
+        voiceCountry: preferredVoiceCountry,
+        voiceGender: preferredVoiceGender,
         model: selectedModel,
       }).unwrap();
 
@@ -304,6 +326,24 @@ export function AiInterviewerPage() {
     activeResumeContext.title,
     activeResumeContext.corpus,
     selectedModel,
+  ]);
+
+  useEffect(() => {
+    if (!urlAutoStart || autoStartedParamRef.current || phase !== 'ready' || isGeneratingQuestions) {
+      return;
+    }
+    if (urlResumeId && savedResumes.length === 0) return;
+    if (!hasResumeContent) return;
+    autoStartedParamRef.current = true;
+    void handleStartInterview();
+  }, [
+    urlAutoStart,
+    urlResumeId,
+    savedResumes.length,
+    phase,
+    isGeneratingQuestions,
+    hasResumeContent,
+    handleStartInterview,
   ]);
 
   const advanceToNextQuestion = useCallback(() => {
@@ -441,6 +481,8 @@ export function AiInterviewerPage() {
           wantsTeachOrSkip,
           language: nextLangMeta.code,
           languageLabel: nextLangMeta.promptLanguageName,
+          voiceCountry: preferredVoiceCountry,
+          voiceGender: preferredVoiceGender,
           conversationHistory: nextTranscriptSnapshot.slice(-6).map((t) => ({
             speaker: t.speaker,
             text: t.text,
@@ -509,6 +551,57 @@ export function AiInterviewerPage() {
   useEffect(() => {
     submitCandidateTurnRef.current = submitCandidateTurn;
   }, [submitCandidateTurn]);
+
+  const interviewerCmdRef = useRef<
+    (cmd: Extract<FroggiePageCommand, { scope: 'interviewer' }>) => void
+  >(() => {});
+  interviewerCmdRef.current = (cmd) => {
+    if (cmd.action === 'start' && phase === 'ready' && !isGeneratingQuestions) {
+      void handleStartInterview();
+    } else if (cmd.action === 'finish' && phase === 'live') {
+      void handleFinishSession();
+    } else if (cmd.action === 'next_question' && phase === 'live') {
+      if (currentIdx + 1 < questions.length) {
+        advanceToNextQuestion();
+      } else {
+        void handleFinishSession();
+      }
+    } else if (cmd.action === 'teach_me' && phase === 'live') {
+      void submitCandidateTurn(
+        answerDraft.trim() || "I don't know this answer — please teach me.",
+        'text',
+        true,
+      );
+    } else if (cmd.action === 'toggle_hints' && phase === 'live') {
+      setShowKeyHints((prev) => !prev);
+    } else if (cmd.action === 'repeat_question' && phase === 'live' && currentQuestion) {
+      media.speak(currentQuestion.prompt);
+    } else if (cmd.action === 'practice_again') {
+      handlePracticeAgain();
+    } else if (cmd.action === 'enable_camera') {
+      void media.startCamera();
+    } else if (cmd.action === 'stop_camera') {
+      media.stopCamera();
+    } else if (cmd.action === 'mute') {
+      media.stopSpeaking();
+      media.setAutoSpeak(false);
+    } else if (cmd.action === 'unmute') {
+      media.setAutoSpeak(true);
+    } else if (cmd.action === 'select_resume') {
+      const q = cmd.query.trim().toLowerCase();
+      const match =
+        resumes.find((r) => r.title.toLowerCase() === q) ??
+        resumes.find((r) => r.title.toLowerCase().includes(q));
+      if (match) {
+        setSelectedResumeId(match.id);
+        setSourceTab('saved');
+      }
+    }
+  };
+
+  useEffect(() => {
+    return subscribePageCommands('interviewer', (cmd) => interviewerCmdRef.current(cmd));
+  }, []);
 
   const handleComposerPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     if (phase === 'live' && sessionConfig?.proctoringEnabled) {
@@ -640,399 +733,83 @@ export function AiInterviewerPage() {
 
         <ErrorBoundary title="AI Interviewer module encountered an error">
           {phase === 'ready' ? (
-            <div className="flex-1 min-h-0 flex flex-col max-w-3xl w-full mx-auto gap-5 pt-20 sm:pt-10 lg:pt-4 pb-6 justify-center items-center">
-              <div className="flex flex-col items-center text-center gap-3 max-w-xl">
-                <AiAnimatedOrb state={orbState} size="md" />
-                <div className="flex flex-col gap-1">
-                  <h2 className="font-headline text-headline-sm sm:text-headline-md font-semibold text-light-on-surface dark:text-dark-on-surface">
-                    Start Your Resume-Based AI Interview
-                  </h2>
-                  <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    Personalized questions tailored directly from your resume.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    <span className="material-symbols-outlined text-[13px] text-light-primary dark:text-dark-primary">
-                      graphic_eq
-                    </span>
-                    Voice + Text
-                  </span>
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    <span className="material-symbols-outlined text-[13px] text-light-primary dark:text-dark-primary">
-                      shield
-                    </span>
-                    Proctored Trust Score
-                  </span>
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant/60 dark:border-dark-outline-variant/60 font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    <span className="material-symbols-outlined text-[13px] text-light-primary dark:text-dark-primary">
-                      insights
-                    </span>
-                    Instant Answer Coaching
-                  </span>
-                </div>
-              </div>
-
-              <InterviewSetupLobby
-                resumes={resumes}
-                sourceTab={sourceTab}
-                selectedResumeId={selectedResumeId}
-                onSelectSavedResume={(id) => {
-                  setSelectedResumeId(id);
-                  setSourceTab('saved');
-                  setUploadedFile(null);
-                  setSessionError(null);
-                }}
-                uploadedFile={uploadedFile}
-                onUploadResumeFile={(f) => void handleUploadResumeFile(f)}
-                onClearUploadedFile={() => {
-                  setUploadedFile(null);
-                  setSourceTab('saved');
-                  setSessionError(null);
-                }}
-                isUploadingResume={isUploadingResume}
-                hasResumeContent={hasResumeContent}
-                activeResumeTitle={activeResumeContext.title}
-                isStarting={isGeneratingQuestions}
-                onStartInterview={() => void handleStartInterview()}
-              />
-            </div>
+            <InterviewReadyHero
+              orbState={orbState}
+              resumes={resumes}
+              sourceTab={sourceTab}
+              selectedResumeId={selectedResumeId}
+              onSelectSavedResume={(id) => {
+                setSelectedResumeId(id);
+                setSourceTab('saved');
+                setUploadedFile(null);
+                setSessionError(null);
+              }}
+              uploadedFile={uploadedFile}
+              onUploadResumeFile={(f) => void handleUploadResumeFile(f)}
+              onClearUploadedFile={() => {
+                setUploadedFile(null);
+                setSourceTab('saved');
+                setSessionError(null);
+              }}
+              isUploadingResume={isUploadingResume}
+              hasResumeContent={hasResumeContent}
+              activeResumeTitle={activeResumeContext.title}
+              isStarting={isGeneratingQuestions}
+              onStartInterview={() => void handleStartInterview()}
+            />
           ) : phase === 'live' ? (
-            <div className="flex-1 min-h-0 flex flex-col max-w-2xl w-full mx-auto gap-4 py-2 justify-between">
-              {/* Immediate Live Stage Proctor Warning Banner */}
-              {media.activeWarningAlert && sessionConfig?.proctoringEnabled && (
-                <div
-                  role="alert"
-                  aria-live="assertive"
-                  className={cn(
-                    'rounded-xl px-4 py-2.5 border shadow-sm flex items-center justify-between gap-2 text-body-sm',
-                    media.activeWarningAlert.severity === 'critical'
-                      ? 'bg-rose-600 text-white border-rose-400'
-                      : 'bg-amber-500/95 text-neutral-950 border-amber-300',
-                  )}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="material-symbols-outlined text-[18px] shrink-0" aria-hidden="true">
-                      gpp_maybe
-                    </span>
-                    <span className="font-label font-semibold truncate">
-                      Proctor Alert: {media.activeWarningAlert.message}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={media.dismissWarningAlert}
-                    className="shrink-0 font-label text-[11px] underline"
-                  >
-                    Dismiss
-                  </button>
-                </div>
-              )}
-
-              {/* AI Assistant Orb + Current Question Header */}
-              <section
-                aria-label="Animated AI Assistant"
-                className="flex flex-col items-center text-center gap-2.5 px-2 lg:pr-56 2xl:pr-0"
-              >
-                <AiAnimatedOrb state={orbState} size="md" />
-
-                {currentQuestion && (
-                  <div
-                    className="w-full flex flex-col items-center gap-2 select-none"
-                    onCopy={(e) => {
-                      if (sessionConfig?.proctoringEnabled) {
-                        e.preventDefault();
-                        dispatch(
-                          showToast({
-                            message: 'Copying interview questions is disabled while Proctor is ON.',
-                            variant: 'warning',
-                          }),
-                        );
-                      }
-                    }}
-                  >
-                    <div className="flex items-center gap-2 flex-wrap justify-center">
-                      <div
-                        className="flex items-center gap-1"
-                        aria-label={`Question ${currentIdx + 1} of ${questions.length}`}
-                      >
-                        {questions.map((q, idx) => {
-                          const done =
-                            typeof questionScores[q.id] === 'number' ||
-                            Boolean(coachedQuestionIds[q.id]);
-                          const active = idx === currentIdx;
-                          return (
-                            <span
-                              key={q.id}
-                              title={`Q${idx + 1}: ${q.topic}`}
-                              className={cn(
-                                'h-1.5 rounded-full transition-all',
-                                active
-                                  ? 'w-5 bg-light-primary dark:bg-dark-primary'
-                                  : done
-                                    ? 'w-2 bg-emerald-500'
-                                    : 'w-2 bg-light-outline-variant dark:bg-dark-outline-variant',
-                              )}
-                            />
-                          );
-                        })}
-                      </div>
-                      <span className="px-2 py-0.5 rounded-full bg-light-primary-container/45 text-light-on-primary-container text-[11px] font-label">
-                        Q{currentIdx + 1}/{questions.length} • {currentQuestion.category}
-                      </span>
-                      <span className="text-[11px] font-label text-light-primary dark:text-dark-primary">
-                        {currentQuestion.topic}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setShowKeyHints((prev) => !prev)}
-                        className="px-2 py-0.5 rounded-full border border-light-outline-variant/70 dark:border-dark-outline-variant/70 text-[11px] font-label text-light-on-surface-variant hover:text-light-on-surface"
-                      >
-                        {showKeyHints ? 'Hide Hints' : 'Hints'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => media.speak(currentQuestion.prompt)}
-                        title="Replay spoken question"
-                        className="w-6 h-6 rounded-full border border-light-outline-variant/70 dark:border-dark-outline-variant/70 flex items-center justify-center text-light-primary hover:bg-light-surface-container"
-                      >
-                        <span className="material-symbols-outlined text-[14px]">volume_up</span>
-                      </button>
-                    </div>
-
-                    <p className="font-title text-title-md sm:text-title-lg text-light-on-surface dark:text-dark-on-surface leading-snug">
-                      {currentQuestion.prompt}
-                    </p>
-
-                    {showKeyHints && (
-                      <div className="flex flex-wrap justify-center gap-1.5 pt-0.5">
-                        {currentQuestion.idealKeyPoints.map((pt) => (
-                          <span
-                            key={pt}
-                            className="px-2.5 py-0.5 rounded-full bg-light-surface-container-low dark:bg-dark-surface-container text-[11px] border border-light-outline-variant/50 dark:border-dark-outline-variant/50"
-                          >
-                            {pt}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        icon="school"
-                        disabled={isEvaluating}
-                        onClick={() =>
-                          void submitCandidateTurn(
-                            answerDraft.trim() || "I don't know this answer — please teach me.",
-                            'text',
-                            true,
-                          )
-                        }
-                        className="rounded-full"
-                      >
-                        Don&apos;t Know — Teach Me
-                      </Button>
-
-                      {questionState !== 'awaiting-answer' && (
-                        currentIdx + 1 < questions.length ? (
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            icon="arrow_forward"
-                            onClick={advanceToNextQuestion}
-                            className="rounded-full"
-                          >
-                            Next Question
-                          </Button>
-                        ) : (
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            icon="task_alt"
-                            onClick={handleFinishSession}
-                            className="rounded-full"
-                          >
-                            Finish &amp; Transcript
-                          </Button>
-                        )
-                      )}
-                    </div>
-                  </div>
-                )}
-              </section>
-
-              {/* Conversation Transcript */}
-              <section
-                aria-label="Interview dialogue"
-                className="w-full flex-1 min-h-0 max-h-[320px] overflow-y-auto overscroll-contain flex flex-col gap-3 px-1 py-1"
-              >
-                {transcript.map((entry) => {
-                  const isCandidate = entry.speaker === 'candidate';
-                  const isCoach = entry.speaker === 'coach';
-
-                  return (
-                    <div
-                      key={entry.id}
-                      className={cn(
-                        'rounded-2xl px-4 py-2.5 text-body-sm max-w-[86%]',
-                        isCandidate
-                          ? 'self-end bg-light-primary text-light-on-primary shadow-xs'
-                          : isCoach
-                            ? 'self-start bg-emerald-500/10 border border-emerald-500/30 text-light-on-surface dark:text-dark-on-surface'
-                            : 'self-start bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant/50 dark:border-dark-outline-variant/50 text-light-on-surface dark:text-dark-on-surface',
-                      )}
-                    >
-                      <div className="flex items-center justify-between gap-3 mb-0.5">
-                        <span className="text-[10px] font-label font-semibold uppercase tracking-wider opacity-75">
-                          {isCandidate
-                            ? `You (${entry.channel})`
-                            : isCoach
-                              ? 'AI Coach — Ideal Answer'
-                              : 'AI Interviewer'}
-                        </span>
-                        {typeof entry.scoreOutOf10 === 'number' && !isCoach && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-label font-semibold bg-light-surface/90 dark:bg-dark-surface/90 text-light-on-surface dark:text-dark-on-surface">
-                            {entry.scoreOutOf10}/10 • {entry.verdictLabel}
-                          </span>
-                        )}
-                      </div>
-                      <p className="whitespace-pre-line leading-relaxed">{entry.text}</p>
-                    </div>
-                  );
-                })}
-
-                {media.interimText && (
-                  <div className="self-end rounded-2xl px-3.5 py-2 text-body-sm italic bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant border border-dashed border-light-primary/50">
-                    &ldquo;{media.interimText}&rdquo;
-                  </div>
-                )}
-
-                {isEvaluating && (
-                  <div className="self-start rounded-2xl px-4 py-2 text-body-sm bg-light-surface-container-low dark:bg-dark-surface-container flex items-center gap-2">
-                    <span className="material-symbols-outlined text-[16px] animate-spin text-light-primary" aria-hidden="true">
-                      progress_activity
-                    </span>
-                    <span>Evaluating response...</span>
-                  </div>
-                )}
-
-                <div ref={transcriptEndRef} />
-              </section>
-
-              {/* Answer Input Bar (Voice / Multi-Language / Text) */}
-              <section
-                aria-label="Interview response composer"
-                className="relative w-full rounded-[24px] border border-light-outline-variant/65 dark:border-dark-outline-variant/65 bg-light-surface-container-lowest dark:bg-dark-surface-container-low px-4 pt-3 pb-2.5 shadow-[0_6px_24px_-6px_rgba(23,29,22,0.08)] focus-within:border-light-primary dark:focus-within:border-dark-primary focus-within:ring-2 focus-within:ring-light-primary/15 flex flex-col gap-2 transition-all"
-              >
-                {(media.voiceError || pasteNotice) && (
-                  <div className="flex flex-col gap-0.5">
-                    {media.voiceError && (
-                      <p role="alert" className="text-[11px] text-warning font-body">
-                        {media.voiceError}
-                      </p>
-                    )}
-                    {pasteNotice && (
-                      <p role="alert" className="text-[11px] text-light-error dark:text-dark-error font-body">
-                        {pasteNotice}
-                      </p>
-                    )}
-                  </div>
-                )}
-
-                <textarea
-                  rows={2}
-                  value={answerDraft}
-                  onChange={(e) => setAnswerDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey && !isEvaluating) {
-                      e.preventDefault();
-                      void submitCandidateTurn(answerDraft, 'text', false);
-                    }
-                  }}
-                  onPaste={handleComposerPaste}
-                  disabled={isEvaluating}
-                  placeholder={
-                    latestFollowUp
-                      ? `Reply to follow-up: "${latestFollowUp}" or click Next Question...`
-                      : "Speak or type your answer (say 'teach me' if unsure)..."
-                  }
-                  className="w-full border-0 ring-0 focus:border-0 focus:ring-0 focus:outline-none shadow-none bg-transparent p-0 min-h-[44px] max-h-32 text-body-md leading-relaxed resize-none placeholder:text-light-on-surface-variant/60"
-                />
-
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <div className="flex items-center gap-1.5">
-                    {media.isTtsSupported && (
-                      <button
-                        type="button"
-                        onClick={() => media.setAutoSpeak((prev) => !prev)}
-                        title="Toggle AI Spoken Voice"
-                        className={cn(
-                          'w-8 h-8 rounded-full border flex items-center justify-center transition-colors',
-                          media.autoSpeak
-                            ? 'border-light-primary/60 text-light-primary bg-light-primary-container/20'
-                            : 'border-light-outline-variant/75 text-light-on-surface-variant',
-                        )}
-                      >
-                        <span className="material-symbols-outlined text-[16px]">
-                          {media.autoSpeak ? 'volume_up' : 'volume_off'}
-                        </span>
-                      </button>
-                    )}
-
-                    {media.isSpeaking && (
-                      <button
-                        type="button"
-                        onClick={media.stopSpeaking}
-                        className="h-8 px-2.5 rounded-full text-[11px] font-label border border-light-outline-variant text-light-on-surface-variant hover:bg-light-surface-container"
-                      >
-                        Mute
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    {media.isSpeechSupported && (
-                      <button
-                        type="button"
-                        disabled={isEvaluating}
-                        onClick={() => {
-                          if (media.isListening) {
-                            media.stopListening();
-                          } else {
-                            media.startListening();
-                          }
-                        }}
-                        className={cn(
-                          'h-9 inline-flex items-center gap-1.5 px-3.5 rounded-full text-label-sm font-label transition-colors',
-                          media.isListening
-                            ? 'bg-light-error text-light-on-error animate-pulse'
-                            : 'bg-light-secondary-container/70 text-light-on-secondary-container hover:bg-light-secondary-container',
-                        )}
-                      >
-                        <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                          {media.isListening ? 'mic_off' : 'mic'}
-                        </span>
-                        <span>{media.isListening ? 'Stop' : 'Speak'}</span>
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      aria-label="Send answer"
-                      disabled={isEvaluating}
-                      onClick={() => void submitCandidateTurn(answerDraft, 'text', false)}
-                      className="w-9 h-9 rounded-full bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary flex items-center justify-center hover:opacity-95 disabled:opacity-60 transition-opacity shrink-0"
-                    >
-                      <span className="material-symbols-outlined text-[20px]">
-                        {isEvaluating ? 'hourglass_top' : 'arrow_upward'}
-                      </span>
-                    </button>
-                  </div>
-                </div>
-              </section>
-            </div>
+            <InterviewLiveSession
+              orbState={orbState}
+              proctoringEnabled={Boolean(sessionConfig?.proctoringEnabled)}
+              activeWarningAlert={media.activeWarningAlert}
+              onDismissWarningAlert={media.dismissWarningAlert}
+              questions={questions}
+              currentIdx={currentIdx}
+              currentQuestion={currentQuestion}
+              questionScores={questionScores}
+              coachedQuestionIds={coachedQuestionIds}
+              showKeyHints={showKeyHints}
+              onToggleKeyHints={() => setShowKeyHints((prev) => !prev)}
+              onSpeakQuestion={(prompt) => media.speak(prompt)}
+              onBlockedQuestionCopy={() =>
+                dispatch(
+                  showToast({
+                    message: 'Copying interview questions is disabled while Proctor is ON.',
+                    variant: 'warning',
+                  }),
+                )
+              }
+              questionState={questionState}
+              isEvaluating={isEvaluating}
+              onRequestTeachOrSkip={() =>
+                void submitCandidateTurn(
+                  answerDraft.trim() || "I don't know this answer — please teach me.",
+                  'text',
+                  true,
+                )
+              }
+              onAdvanceNext={advanceToNextQuestion}
+              onFinishSession={handleFinishSession}
+              transcript={transcript}
+              interimText={media.interimText}
+              transcriptEndRef={transcriptEndRef}
+              answerDraft={answerDraft}
+              onChangeAnswerDraft={setAnswerDraft}
+              latestFollowUp={latestFollowUp}
+              onSubmitAnswer={() => void submitCandidateTurn(answerDraft, 'text', false)}
+              onComposerPaste={handleComposerPaste}
+              voiceError={media.voiceError}
+              pasteNotice={pasteNotice}
+              isTtsSupported={media.isTtsSupported}
+              autoSpeak={media.autoSpeak}
+              onToggleAutoSpeak={() => media.setAutoSpeak((prev) => !prev)}
+              isSpeaking={media.isSpeaking}
+              onStopSpeaking={media.stopSpeaking}
+              isSpeechSupported={media.isSpeechSupported}
+              isListening={media.isListening}
+              onStartListening={media.startListening}
+              onStopListening={media.stopListening}
+            />
           ) : completedSummary ? (
             <div className="w-full">
               <InterviewTranscriptReport

@@ -18,12 +18,13 @@ import {
 } from '@/features/studio/utils/latexProject';
 import { parseLatexZipFile } from '@/features/studio/utils/latexZipParser';
 import { ApiHttpError, apiFetchJson, apiUploadFormData, readStoredAuthBundle } from '@/shared/api/apiClient';
+import { STORAGE_KEYS } from '@/shared/constants/storageKeys';
 import {
   clearServerTemplatesCache,
   createDocumentFromServerTemplate,
 } from '@/features/templates/api/templateService';
 
-const GUEST_DRAFT_STORAGE_KEY = 'froggie_guest_draft_v1';
+const GUEST_DRAFT_STORAGE_KEY = STORAGE_KEYS.guestDraft;
 
 const resumeDocMemoryCache = new Map<string, ResumeDocument>();
 let cachedResumeList: ResumeDocument[] | null = null;

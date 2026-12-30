@@ -69,6 +69,18 @@ const ROUTE_SEO_MAP: Array<{ match: (path: string) => boolean; meta: RouteSeoMet
     },
   },
   {
+    match: (p) => p === '/jobs' || p.startsWith('/jobs/'),
+    meta: {
+      title: 'Job Tracker & Interview Scheduler — Froggie AI Smart Studio',
+      description:
+        'Log applied jobs in seconds, schedule interview rounds cleanly, monitor progression stages, and track your career readiness in Froggie AI Smart Studio.',
+      keywords:
+        'Froggie AI Smart Studio, job tracker, interview scheduler, job application Kanban board',
+      robots: 'index, follow, max-image-preview:large',
+      canonicalPath: '/jobs',
+    },
+  },
+  {
     match: (p) => p === '/signup',
     meta: {
       title: 'Create Free Account — Froggie AI Smart Studio',

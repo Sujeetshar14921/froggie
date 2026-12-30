@@ -77,7 +77,7 @@ export function GuestAuthModal({ onCompletePendingExport }: GuestAuthModalProps)
               Sign in to Download {pendingExportFormat ?? 'Resume'}
             </h2>
             <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant mt-gutter-xs">
-              Editing and live LaTeX preview work freely as a guest. Sign in to save to your cloud workspace and download {pendingExportFormat ?? 'your file'}.
+              Sign in to sync your latest edits to your cloud workspace and download {pendingExportFormat ?? 'your file'}.
             </p>
           </div>
           <Button

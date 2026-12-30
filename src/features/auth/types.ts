@@ -1,4 +1,8 @@
-import type { InterviewerLangCode } from '@/features/interviewer/constants/interviewLanguages';
+import type {
+  AssistantCountryCode,
+  AssistantVoiceGender,
+  InterviewerLangCode,
+} from '@/features/interviewer/constants/interviewLanguages';
 
 export type AuthProviderType = 'email' | 'google';
 export type UserRole = 'user' | 'admin';
@@ -7,6 +11,8 @@ export interface UserPreferences {
   theme?: 'light' | 'dark';
   emailNotifications?: boolean;
   aiLanguage?: InterviewerLangCode;
+  aiVoiceCountry?: AssistantCountryCode;
+  aiVoiceGender?: AssistantVoiceGender;
 }
 
 export interface UserProfileDetails {

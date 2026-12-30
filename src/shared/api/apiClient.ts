@@ -1,8 +1,9 @@
 import type { AuthSessionTokens, AuthUser, ServerLoginRateLimitStatus } from '@/features/auth/types';
+import { STORAGE_KEYS } from '@/shared/constants/storageKeys';
 
-const SESSION_STORAGE_KEY = 'froggie_auth_session_v2';
-const LEGACY_SESSION_KEY = 'froggie_auth_session_v1';
-const PENDING_EXPORT_KEY = 'froggie_pending_export_v1';
+const SESSION_STORAGE_KEY = STORAGE_KEYS.authSession;
+const LEGACY_SESSION_KEY = STORAGE_KEYS.legacyAuthSession;
+const PENDING_EXPORT_KEY = STORAGE_KEYS.pendingExport;
 
 export interface StoredAuthBundle {
   user: AuthUser;
