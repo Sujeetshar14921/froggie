@@ -15,6 +15,7 @@ export interface TemplatesGalleryProps {
   templates: ServerTemplateItem[];
   initialKind?: TemplateFilterTab;
   onKindChange?: (kind: TemplateFilterTab) => void;
+  refreshNonce?: number;
   isLoading?: boolean;
   isSubmitting?: boolean;
   onSelectTemplate: (template: ServerTemplateItem) => void;
@@ -44,6 +45,7 @@ export function TemplatesGallery({
   templates,
   initialKind = 'all',
   onKindChange,
+  refreshNonce = 0,
   isLoading = false,
   isSubmitting = false,
   onSelectTemplate,
@@ -240,7 +242,7 @@ export function TemplatesGallery({
                   )}
                   aria-label={`Use ${tpl.name} template`}
                 >
-                  <TemplateThumbnail tpl={tpl} />
+                  <TemplateThumbnail tpl={tpl} refreshNonce={refreshNonce} />
 
                   <div className="pointer-events-none absolute inset-0 flex items-end justify-center bg-gradient-to-t from-black/60 via-black/15 to-transparent p-4 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 font-label text-label-md font-medium text-slate-900 shadow-md">

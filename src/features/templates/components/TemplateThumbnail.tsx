@@ -33,10 +33,19 @@ function useNearViewport() {
 
 const MAX_PREVIEW_RETRIES = 2;
 
+function isNetworkFetchError(message: string | null): boolean {
+  if (!message) return false;
+  return /^(?:failed to fetch|load failed|networkerror|the internet connection appears|err_connection)/i.test(
+    message.trim(),
+  );
+}
+
 export const TemplateThumbnail = memo(function TemplateThumbnail({
   tpl,
+  refreshNonce = 0,
 }: {
   tpl: ServerTemplateItem;
+  refreshNonce?: number;
 }) {
   const [ref, visible] = useNearViewport();
   const [remoteThumbFailed, setRemoteThumbFailed] = useState(false);
@@ -49,7 +58,7 @@ export const TemplateThumbnail = memo(function TemplateThumbnail({
     setRetryAttempt(0);
     setWaitingRetry(false);
     setCompileError(null);
-  }, [tpl.id, tpl.thumbnailUrl, tpl.updatedAt]);
+  }, [tpl.id, tpl.thumbnailUrl, tpl.updatedAt, refreshNonce]);
 
   useEffect(() => {
     if (!waitingRetry) return;
@@ -77,8 +86,9 @@ export const TemplateThumbnail = memo(function TemplateThumbnail({
 
   const versionTag = encodeURIComponent(tpl.updatedAt || tpl.entryFile || 'seed');
   const previewPdfUrl = buildApiUrl(
-    `/api/templates/${encodeURIComponent(tpl.id)}/preview.pdf?v=${versionTag}${retryAttempt > 0 ? `&r=${retryAttempt}` : ''}`,
+    `/api/templates/${encodeURIComponent(tpl.id)}/preview.pdf?v=${versionTag}${refreshNonce > 0 ? `&n=${refreshNonce}` : ''}${retryAttempt > 0 ? `&r=${retryAttempt}` : ''}`,
   );
+  const isNetworkDown = isNetworkFetchError(compileError);
 
   return (
     <div
@@ -108,13 +118,23 @@ export const TemplateThumbnail = memo(function TemplateThumbnail({
             </span>
           </div>
         ) : compileError ? (
-          <div className="h-full w-full flex flex-col items-center justify-center gap-1.5 bg-rose-50/60 p-4 text-center text-rose-700">
+          <div
+            className={
+              isNetworkDown
+                ? 'h-full w-full flex flex-col items-center justify-center gap-1.5 bg-amber-50/70 p-4 text-center text-amber-800'
+                : 'h-full w-full flex flex-col items-center justify-center gap-1.5 bg-rose-50/60 p-4 text-center text-rose-700'
+            }
+          >
             <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
-              error_outline
+              {isNetworkDown ? 'cloud_off' : 'error_outline'}
             </span>
-            <span className="font-label text-[11px] font-semibold">LaTeX Compile Error</span>
-            <span className="font-body text-[10px] line-clamp-3 text-rose-600/90">
-              {compileError}
+            <span className="font-label text-[11px] font-semibold">
+              {isNetworkDown ? 'Backend Server Unreachable' : 'LaTeX Compile Error'}
+            </span>
+            <span className="font-body text-[10px] line-clamp-3 opacity-90">
+              {isNetworkDown
+                ? 'Start froggie-backend (port 4000) and click Refresh DB to load real PDF.'
+                : compileError}
             </span>
           </div>
         ) : (

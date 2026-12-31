@@ -51,6 +51,7 @@ export function TemplatesPage() {
   const [saveResume, { isLoading: isSaving }] = useSaveResumeMutation();
 
   const [customTitle, setCustomTitle] = useState('');
+  const [refreshNonce, setRefreshNonce] = useState(0);
 
   useEffect(() => {
     document.title = 'Templates — Froggie AI Smart Studio';
@@ -222,7 +223,10 @@ export function TemplatesPage() {
                 size="sm"
                 icon="refresh"
                 disabled={isTemplatesFetching}
-                onClick={() => void refetchServerTemplates()}
+                onClick={() => {
+                  setRefreshNonce((n) => n + 1);
+                  void refetchServerTemplates();
+                }}
               >
                 {isTemplatesFetching ? 'Syncing...' : 'Refresh DB'}
               </Button>
@@ -242,6 +246,7 @@ export function TemplatesPage() {
             templates={serverTemplates}
             initialKind={initialKind}
             onKindChange={syncKindParam}
+            refreshNonce={refreshNonce}
             isLoading={isTemplatesLoading}
             isSubmitting={isCreating || isCreatingFromTemplate || isSaving}
             onSelectTemplate={(tpl) => void handleSelectTemplate(tpl)}
