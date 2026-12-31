@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useState } from 'react';
-import { buildApiUrl, getApiBaseUrl } from '@/shared/api/apiClient';
+import { buildApiUrl } from '@/shared/api/apiClient';
 import type { ServerTemplateItem } from '@/features/studio/types/resume';
 import { LatexPdfViewer } from '@/features/studio/components/LatexPdfViewer';
 
@@ -31,7 +31,7 @@ function useNearViewport() {
   return [setNode, seen] as const;
 }
 
-const MAX_PREVIEW_RETRIES = 3;
+const MAX_PREVIEW_RETRIES = 2;
 
 function isNetworkFetchError(message: string | null): boolean {
   if (!message) return false;
@@ -90,11 +90,6 @@ export const TemplateThumbnail = memo(function TemplateThumbnail({
   );
   const isNetworkDown = isNetworkFetchError(compileError);
 
-  const apiBase = getApiBaseUrl();
-  const networkHint = apiBase
-    ? `Unable to reach ${apiBase} for PDF preview. Check backend status or CORS and click Refresh DB.`
-    : 'Unable to reach the backend API for PDF preview. Check VITE_API_BASE_URL and click Refresh DB.';
-
   return (
     <div
       ref={ref}
@@ -137,7 +132,9 @@ export const TemplateThumbnail = memo(function TemplateThumbnail({
               {isNetworkDown ? 'Backend Server Unreachable' : 'LaTeX Compile Error'}
             </span>
             <span className="font-body text-[10px] line-clamp-3 opacity-90">
-              {isNetworkDown ? networkHint : compileError}
+              {isNetworkDown
+                ? 'Start froggie-backend (port 4000) and click Refresh DB to load real PDF.'
+                : compileError}
             </span>
           </div>
         ) : (
