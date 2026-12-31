@@ -302,7 +302,7 @@ export function SettingsPage() {
             <div className="lg:col-span-5 flex flex-col gap-gutter-lg">
 
           {/* Appearance Card */}
-          <section className="rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-gutter-lg flex items-center justify-between gap-gutter-md">
+          <section className="rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
             <div>
               <h2 className="font-title text-title-lg">Appearance</h2>
               <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
@@ -434,7 +434,7 @@ export function SettingsPage() {
           </section>
 
           {/* Notifications Card */}
-          <section className="rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-gutter-lg flex items-center justify-between gap-gutter-md">
+          <section className="rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-gutter-lg flex flex-wrap items-center justify-between gap-gutter-md">
             <div>
               <h2 className="font-title text-title-lg">Account Alerts &amp; Updates</h2>
               <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">

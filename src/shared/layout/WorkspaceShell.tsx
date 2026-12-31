@@ -236,7 +236,7 @@ export function WorkspaceShell({
         {/* Mobile Slim Feature Icon Strip */}
         <nav
           aria-label="Workspace features"
-          className="sm:hidden shrink-0 border-b border-light-outline-variant/65 dark:border-dark-outline-variant/65 bg-light-surface-container-low/80 dark:bg-dark-surface-container-low/80 px-2 py-1.5 flex items-center justify-around gap-1"
+          className="sm:hidden shrink-0 border-b border-light-outline-variant/65 dark:border-dark-outline-variant/65 bg-light-surface-container-low/80 dark:bg-dark-surface-container-low/80 px-2 py-1.5 flex items-center justify-between gap-1 overflow-x-auto no-scrollbar"
         >
           {mobileItems.map((item) => (
             <Link
@@ -245,17 +245,17 @@ export function WorkspaceShell({
               title={item.label}
               aria-label={item.label}
               className={cn(
-                'relative w-9 h-9 rounded-xl flex items-center justify-center transition-colors',
+                'relative min-w-[40px] h-10 px-2 rounded-xl flex items-center justify-center shrink-0 transition-colors',
                 item.active
                   ? 'bg-light-primary/15 text-light-primary dark:bg-dark-primary/20 dark:text-dark-primary'
                   : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container',
               )}
             >
-              <span className="material-symbols-outlined text-[19px]" aria-hidden="true">
+              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
                 {item.icon}
               </span>
               {item.badge > 0 ? (
-                <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary text-[9px] font-label font-semibold flex items-center justify-center tabular-nums">
+                <span className="absolute top-0.5 right-0.5 min-w-[15px] h-[15px] px-1 rounded-full bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary text-[9px] font-label font-semibold flex items-center justify-center tabular-nums">
                   {item.badge}
                 </span>
               ) : null}
@@ -267,9 +267,9 @@ export function WorkspaceShell({
               onClick={() => void handleSignOut()}
               title="Sign out"
               aria-label="Sign out"
-              className="w-9 h-9 rounded-xl flex items-center justify-center text-light-error dark:text-dark-error hover:bg-light-error-container/40 dark:hover:bg-dark-error-container/30 transition-colors"
+              className="min-w-[40px] h-10 px-2 rounded-xl flex items-center justify-center shrink-0 text-light-error dark:text-dark-error hover:bg-light-error-container/40 dark:hover:bg-dark-error-container/30 transition-colors"
             >
-              <span className="material-symbols-outlined text-[19px]" aria-hidden="true">
+              <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
                 logout
               </span>
             </button>

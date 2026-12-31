@@ -162,7 +162,7 @@ export function TemplatesGallery({
         <div
           role="tablist"
           aria-label="Template document categories"
-          className="flex flex-wrap items-center gap-1.5 rounded-xl bg-light-surface-container dark:bg-dark-surface-container p-1.5 border border-light-outline-variant/60 dark:border-dark-outline-variant/60"
+          className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto no-scrollbar rounded-xl bg-light-surface-container dark:bg-dark-surface-container p-1.5 border border-light-outline-variant/60 dark:border-dark-outline-variant/60"
         >
           <button
             type="button"
@@ -170,7 +170,7 @@ export function TemplatesGallery({
             aria-selected={selectedKind === 'all'}
             onClick={() => handleSelectTab('all')}
             className={cn(
-              'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-label text-label-md font-medium transition-colors',
+              'shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-label text-label-md font-medium transition-colors',
               selectedKind === 'all'
                 ? 'bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary shadow-sm'
                 : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low/70 dark:hover:bg-dark-surface-container-low/70',
@@ -192,7 +192,7 @@ export function TemplatesGallery({
                 aria-selected={active}
                 onClick={() => handleSelectTab(cat.kind)}
                 className={cn(
-                  'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-label text-label-md font-medium transition-colors',
+                  'shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-label text-label-md font-medium transition-colors',
                   active
                     ? 'bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary shadow-sm'
                     : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface hover:bg-light-surface-container-low/70 dark:hover:bg-dark-surface-container-low/70',
@@ -262,7 +262,7 @@ export function TemplatesGallery({
                       >
                         <TemplateThumbnail tpl={tpl} refreshNonce={refreshNonce} />
 
-                        <div className="pointer-events-none absolute inset-0 flex items-end justify-center bg-gradient-to-t from-black/60 via-black/15 to-transparent p-4 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
+                        <div className="pointer-events-none absolute inset-0 flex items-end justify-center bg-gradient-to-t from-black/55 via-black/10 to-transparent p-3 sm:p-4 opacity-100 sm:opacity-0 transition-opacity duration-200 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
                           <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 font-label text-label-md font-medium text-slate-900 shadow-md">
                             <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
                               auto_awesome

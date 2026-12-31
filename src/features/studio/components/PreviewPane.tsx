@@ -129,7 +129,7 @@ export function PreviewPane({ onCompile, className }: PreviewPaneProps) {
               picture_as_pdf
             </span>
             <span className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface truncate">
-              Compiled PDF
+              <span className="hidden sm:inline">Compiled </span>PDF
             </span>
           </div>
 
@@ -206,18 +206,18 @@ export function PreviewPane({ onCompile, className }: PreviewPaneProps) {
           >
             {pageCount} {pageCount === 1 ? 'pg' : 'pgs'}
           </span>
-          <div className="hidden lg:flex items-center gap-gutter-xs">
+          <div className="flex items-center gap-0.5 sm:gap-gutter-xs">
             <button
               type="button"
               aria-label="Zoom out"
               onClick={() => dispatch(zoomOut())}
               className="w-7 h-7 rounded flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
             >
-              <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+              <span className="material-symbols-outlined text-[16px] sm:text-title-md" aria-hidden="true">
                 remove
               </span>
             </button>
-            <span className="font-label text-label-md text-light-on-surface dark:text-dark-on-surface w-11 text-center tabular-nums">
+            <span className="font-label text-[11px] sm:text-label-md text-light-on-surface dark:text-dark-on-surface w-9 sm:w-11 text-center tabular-nums">
               {zoom}%
             </span>
             <button
@@ -226,12 +226,12 @@ export function PreviewPane({ onCompile, className }: PreviewPaneProps) {
               onClick={() => dispatch(zoomIn())}
               className="w-7 h-7 rounded flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
             >
-              <span className="material-symbols-outlined text-title-md" aria-hidden="true">
+              <span className="material-symbols-outlined text-[16px] sm:text-title-md" aria-hidden="true">
                 add
               </span>
             </button>
             <span
-              className="h-4 w-px bg-light-outline-variant dark:bg-dark-outline-variant mx-gutter-xs"
+              className="hidden sm:inline-block h-4 w-px bg-light-outline-variant dark:bg-dark-outline-variant mx-gutter-xs"
               aria-hidden="true"
             />
           </div>

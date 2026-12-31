@@ -613,7 +613,7 @@ export function AtsCheckerPage() {
   ];
   const currentResultTab = activeResultTab === 'all' ? 'mistakes' : activeResultTab;
 
-  const atsCmdRef = useRef<(cmd: Extract<FroggiePageCommand, { scope: 'ats' }>) => void>(() => {});
+  const atsCmdRef = useRef<(cmd: Extract<FroggiePageCommand, { scope: 'ats' }>) => void>(() => { });
   atsCmdRef.current = (cmd) => {
     if (cmd.action === 'set_result_tab') {
       dispatch(setActiveResultTab(cmd.tab));
@@ -684,7 +684,7 @@ export function AtsCheckerPage() {
               </div>
             ) : null}
 
-            <main className="flex-1 min-w-0 w-full flex flex-col gap-5">
+            <main className={cn('flex-1 min-w-0 w-full flex flex-col gap-5', showResults && 'pb-6 lg:pb-0')}>
               {/* Calm Workspace Header */}
               <header className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-light-outline-variant/80 dark:border-dark-outline-variant">
                 <div className="min-w-0">
@@ -830,7 +830,7 @@ export function AtsCheckerPage() {
                       dispatch(showToast({ message: 'Undid last AI ATS optimization' }));
                     }}
                     onCopyText={(text, toastMessage) => {
-                      void navigator.clipboard.writeText(text).catch(() => {});
+                      void navigator.clipboard.writeText(text).catch(() => { });
                       dispatch(showToast({ message: toastMessage, variant: 'success' }));
                     }}
                   />
@@ -856,7 +856,7 @@ export function AtsCheckerPage() {
                       <div
                         role="tablist"
                         aria-label="Detailed report sections"
-                        className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/80 dark:border-dark-outline-variant w-fit"
+                        className="w-full sm:w-fit inline-flex flex-nowrap sm:flex-wrap items-center gap-1 overflow-x-auto no-scrollbar p-1 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant/80 dark:border-dark-outline-variant"
                       >
                         {resultTabs.map((tab) => (
                           <button
@@ -866,7 +866,7 @@ export function AtsCheckerPage() {
                             aria-selected={currentResultTab === tab.id}
                             onClick={() => dispatch(setActiveResultTab(tab.id))}
                             className={cn(
-                              'px-3.5 py-1.5 rounded-lg font-label text-label-md transition-colors',
+                              'shrink-0 whitespace-nowrap px-3.5 py-1.5 rounded-lg font-label text-label-md transition-colors',
                               currentResultTab === tab.id
                                 ? 'bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary shadow-sm'
                                 : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface',

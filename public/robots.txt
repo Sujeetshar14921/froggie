@@ -1,5 +1,7 @@
 User-agent: *
 Allow: /
+Allow: /about
+Allow: /privacy
 Allow: /templates
 Allow: /resume
 Allow: /ats
@@ -10,5 +12,8 @@ Disallow: /auth/callback
 Disallow: /forgot-password
 Disallow: /settings
 Disallow: /api/
+
+User-agent: Mediapartners-Google
+Allow: /
 
 Sitemap: https://froggie.site/sitemap.xml

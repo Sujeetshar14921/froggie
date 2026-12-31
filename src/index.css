@@ -3,6 +3,7 @@
 @tailwind utilities;
 
 @layer base {
+
   html,
   body,
   * {
@@ -51,11 +52,13 @@
 }
 
 @keyframes froggie-orb-breathe {
+
   0%,
   100% {
     transform: scale(0.97);
     box-shadow: 0 0 28px rgba(16, 185, 129, 0.28);
   }
+
   50% {
     transform: scale(1.03);
     box-shadow: 0 0 46px rgba(16, 185, 129, 0.48);
@@ -66,6 +69,7 @@
   0% {
     transform: rotate(0deg);
   }
+
   100% {
     transform: rotate(360deg);
   }
@@ -76,6 +80,7 @@
     transform: scale(1);
     opacity: 0.55;
   }
+
   100% {
     transform: scale(1.48);
     opacity: 0;
@@ -83,10 +88,12 @@
 }
 
 @keyframes froggie-wave-bar {
+
   0%,
   100% {
     transform: scaleY(0.35);
   }
+
   50% {
     transform: scaleY(1);
   }
@@ -96,6 +103,7 @@
   0% {
     transform: translateX(-100%);
   }
+
   100% {
     transform: translateX(280%);
   }
@@ -105,16 +113,19 @@
   0% {
     transform: translateX(0);
   }
+
   100% {
     transform: translateX(-50%);
   }
 }
 
 @keyframes froggie-float {
+
   0%,
   100% {
     transform: translateY(0px);
   }
+
   50% {
     transform: translateY(-6px);
   }
@@ -134,7 +145,8 @@
   animation: froggie-float 4.2s ease-in-out infinite;
 }
 
-/* Google AdSense & Auto-Ads friendly alignment on Templates gallery */
+/* Google AdSense & Auto-Ads friendly alignment across Templates, Home, and Workspace pages */
+.froggie-ad-layout .google-auto-placed,
 .templates-ad-layout .google-auto-placed {
   grid-column: 1 / -1;
   width: 100% !important;
@@ -144,13 +156,17 @@
   border-radius: 0.75rem;
 }
 
-.templates-ad-layout ins.adsbygoogle[data-ad-status='unfilled'] {
+.froggie-ad-layout ins.adsbygoogle[data-ad-status='unfilled'],
+.froggie-ad-layout ins.adsbygoogle[data-ad-status='unfill-optimized'],
+.templates-ad-layout ins.adsbygoogle[data-ad-status='unfilled'],
+.templates-ad-layout ins.adsbygoogle[data-ad-status='unfill-optimized'] {
   display: none !important;
   height: 0 !important;
   min-height: 0 !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
+
   .froggie-marquee-track,
   .froggie-float-slow {
     animation: none;
@@ -166,16 +182,19 @@
   body * {
     visibility: hidden;
   }
+
   #a4-sheet,
   #a4-sheet * {
     visibility: visible;
   }
+
   #a4-sheet {
     position: static;
     width: 210mm;
     margin: 0 auto;
     gap: 0 !important;
   }
+
   #a4-sheet [data-a4-page] {
     width: 210mm !important;
     height: 297mm !important;
@@ -183,6 +202,7 @@
     box-shadow: none !important;
     page-break-after: always;
   }
+
   #a4-sheet [data-a4-page]:last-child {
     page-break-after: auto;
   }

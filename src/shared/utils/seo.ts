@@ -103,6 +103,28 @@ const ROUTE_SEO_MAP: Array<{ match: (path: string) => boolean; meta: RouteSeoMet
     },
   },
   {
+    match: (p) => p === '/about',
+    meta: {
+      title: 'About Froggie — AI Smart Studio',
+      description:
+        'Learn how Froggie AI Smart Studio unifies Tectonic LaTeX resume editing, ATS scoring, AI mock interviews, and job application tracking.',
+      keywords: 'About Froggie AI Smart Studio, LaTeX resume platform, ATS resume tools',
+      robots: 'index, follow, max-image-preview:large',
+      canonicalPath: '/about',
+    },
+  },
+  {
+    match: (p) => p === '/privacy',
+    meta: {
+      title: 'Privacy Policy — Froggie AI Smart Studio',
+      description:
+        'Read how Froggie AI Smart Studio protects user data, manages Google AdSense cookies, and supports account deletion.',
+      keywords: 'Froggie Privacy Policy, Google AdSense cookies disclosure, resume data privacy',
+      robots: 'index, follow, max-image-preview:large',
+      canonicalPath: '/privacy',
+    },
+  },
+  {
     match: (p) => p === '/dashboard' || p === '/',
     meta: DEFAULT_SEO,
   },

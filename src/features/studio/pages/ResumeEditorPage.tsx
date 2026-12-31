@@ -111,8 +111,10 @@ export function ResumeEditorPage() {
   const mobileImagesInputRef = useRef<HTMLInputElement>(null);
 
   const [mobileDownloadOpen, setMobileDownloadOpen] = useState(false);
+  const [mobileFilesOpen, setMobileFilesOpen] = useState(false);
   const [mobileAddKind, setMobileAddKind] = useState<'file' | 'folder' | null>(null);
   const [mobileAddName, setMobileAddName] = useState('');
+  const hasUncompiledChanges = latexSource !== compiledLatexSource;
 
   const workspaceRef = useRef<HTMLDivElement>(null);
   const mobileDownloadRef = useRef<HTMLDivElement>(null);
@@ -359,7 +361,7 @@ export function ResumeEditorPage() {
     return () => window.removeEventListener('froggie:compile-latex', onCompileRequest);
   }, [handleCompileLatex]);
 
-  const studioCmdRef = useRef<(cmd: Extract<FroggiePageCommand, { scope: 'studio' }>) => void>(() => {});
+  const studioCmdRef = useRef<(cmd: Extract<FroggiePageCommand, { scope: 'studio' }>) => void>(() => { });
   studioCmdRef.current = (cmd) => {
     if (cmd.action === 'compile') {
       void handleCompileLatex();
@@ -402,7 +404,7 @@ export function ResumeEditorPage() {
     }
   };
 
-  const studioExportCmdRef = useRef<(cmd: Extract<FroggiePageCommand, { scope: 'studio' }>) => void>(() => {});
+  const studioExportCmdRef = useRef<(cmd: Extract<FroggiePageCommand, { scope: 'studio' }>) => void>(() => { });
   studioExportCmdRef.current = (cmd) => {
     if (cmd.action === 'export') {
       handleExportRequest(cmd.format);
@@ -710,8 +712,11 @@ export function ResumeEditorPage() {
             ref={workspaceRef}
             className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden bg-light-surface dark:bg-dark-surface"
           >
-            {/* Desktop Project File & Folder Tree Sidebar */}
-            <ProjectSidebar />
+            {/* Project File & Folder Tree Sidebar (Desktop + Mobile Slide Drawer) */}
+            <ProjectSidebar
+              mobileOpen={mobileFilesOpen}
+              onCloseMobile={() => setMobileFilesOpen(false)}
+            />
 
             {/* LaTeX Source Editor Pane */}
             <section
@@ -720,9 +725,20 @@ export function ResumeEditorPage() {
                 mobileTab === 'edit' ? 'flex overflow-y-auto lg:overflow-hidden' : 'hidden lg:flex lg:overflow-hidden',
               )}
             >
-              {/* Mobile Quick File Switcher + Add File/Folder + Template Picker */}
-              <div className="lg:hidden px-gutter-md pt-gutter-md flex flex-col gap-gutter-sm">
+              {/* Mobile Quick File Switcher + Drawer Trigger + Add File/Folder + Image/ZIP */}
+              <div className="lg:hidden px-gutter-md pt-gutter-sm flex flex-col gap-gutter-xs">
                 <div className="flex items-center gap-gutter-xs overflow-x-auto pb-gutter-xs no-scrollbar">
+                  <button
+                    type="button"
+                    onClick={() => setMobileFilesOpen(true)}
+                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border border-light-primary/60 dark:border-dark-primary/60 bg-light-primary/10 dark:bg-dark-primary/15 text-light-primary dark:text-dark-primary font-label text-label-sm font-medium"
+                  >
+                    <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                      folder_open
+                    </span>
+                    <span>Files ({projectFiles.length})</span>
+                  </button>
+
                   {projectFiles.map((file) => {
                     const isSelected =
                       normalizeProjectPath(file.path) === normalizeProjectPath(activeFilePath);
@@ -904,15 +920,33 @@ export function ResumeEditorPage() {
               </div>
             ) : null}
 
-            <Button
-              variant="primary"
-              icon="download"
-              aria-expanded={mobileDownloadOpen}
-              onClick={() => setMobileDownloadOpen((prev) => !prev)}
-              className="w-full py-gutter-sm px-gutter-lg"
-            >
-              Download Resume (PDF / DOCX / .tex)
-            </Button>
+            <div className="flex items-center gap-2 w-full">
+              <Button
+                variant="outline"
+                icon="sync"
+                disabled={isRefreshingPreview}
+                onClick={() => void handleCompileLatex()}
+                className="flex-1 py-2.5 relative"
+              >
+                <span>{isRefreshingPreview ? 'Compiling...' : 'Compile'}</span>
+                {hasUncompiledChanges && !isRefreshingPreview ? (
+                  <span
+                    aria-label="Uncompiled changes"
+                    className="w-2 h-2 rounded-full bg-amber-500 shrink-0"
+                  />
+                ) : null}
+              </Button>
+
+              <Button
+                variant="primary"
+                icon="download"
+                aria-expanded={mobileDownloadOpen}
+                onClick={() => setMobileDownloadOpen((prev) => !prev)}
+                className="flex-[1.35] py-2.5"
+              >
+                Download
+              </Button>
+            </div>
           </div>
         </div>
       </ErrorBoundary>

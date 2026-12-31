@@ -130,12 +130,12 @@ export function ScheduleRoundModal({
       aria-modal="true"
       aria-label={editingRound ? 'Update interview round' : 'Schedule interview round'}
       onClick={() => !isSubmitting && onClose()}
-      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-2.5 sm:p-4"
     >
       <form
         onSubmit={(e) => void handleSubmit(e)}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl rounded-xl border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low shadow-2xl p-gutter-lg flex flex-col gap-3 max-h-[92vh] overflow-y-auto"
+        className="w-full max-w-xl rounded-xl border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low shadow-2xl p-4 sm:p-gutter-lg flex flex-col gap-3 max-h-[92dvh] overflow-y-auto"
       >
         <div className="flex items-start justify-between gap-2 pb-2 border-b border-light-outline-variant/60 dark:border-dark-outline-variant/60">
           <div>

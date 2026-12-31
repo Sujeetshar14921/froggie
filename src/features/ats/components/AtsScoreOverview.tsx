@@ -119,7 +119,7 @@ export function AtsScoreOverview({
                 )}
               </div>
 
-              <h2 className="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface mt-1.5 truncate">
+              <h2 className="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface mt-1.5 line-clamp-2 sm:truncate">
                 {benchmark.detectedTargetRole}
               </h2>
               <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-1 leading-relaxed">

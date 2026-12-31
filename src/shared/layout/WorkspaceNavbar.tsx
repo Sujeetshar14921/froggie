@@ -19,7 +19,7 @@ export function WorkspaceNavbar({ rightReserveClassName }: WorkspaceNavbarProps)
     <header className="sticky top-0 z-30 border-b border-light-outline-variant/65 dark:border-dark-outline-variant/65 bg-light-surface/85 dark:bg-dark-surface/85 backdrop-blur-md shrink-0">
       <div
         className={cn(
-          'max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3',
+          'max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-2 sm:gap-3',
           rightReserveClassName,
         )}
       >

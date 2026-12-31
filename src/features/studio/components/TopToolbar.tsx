@@ -44,14 +44,17 @@ export function TopToolbar({
   const { data: serverTemplates = [] } = useListServerTemplatesQuery();
 
   const [atsOpen, setAtsOpen] = useState(false);
+  const [mobileAtsOpen, setMobileAtsOpen] = useState(false);
   const [downloadOpen, setDownloadOpen] = useState(false);
   const [relativeSavedText, setRelativeSavedText] = useState('Saved 2s ago');
 
   const atsRef = useRef<HTMLDivElement>(null);
+  const mobileAtsRef = useRef<HTMLDivElement>(null);
   const downloadRef = useRef<HTMLDivElement>(null);
   const zipInputRef = useRef<HTMLInputElement>(null);
 
   useClickOutside(atsRef, atsOpen, () => setAtsOpen(false));
+  useClickOutside(mobileAtsRef, mobileAtsOpen, () => setMobileAtsOpen(false));
   useClickOutside(downloadRef, downloadOpen, () => setDownloadOpen(false));
 
   const isResumeDoc = resolveResumeDocumentKind(present) === 'resume';
@@ -129,9 +132,31 @@ export function TopToolbar({
               aria-label="Resume project name"
               className="w-full rounded px-1.5 py-0.5 border border-light-outline-variant/60 dark:border-dark-outline-variant/60 hover:border-light-outline dark:hover:border-dark-outline focus:border-light-primary dark:focus:border-dark-primary bg-light-surface-container-lowest/70 dark:bg-dark-surface-container/70 font-title text-title-sm text-center text-light-on-surface dark:text-dark-on-surface focus:outline-none truncate"
             />
-            <div className="font-label text-label-sm text-light-primary dark:text-dark-primary tabular-nums px-1.5 truncate">
-              {fileCount} files • {relativeSavedText}
-              {isResumeDoc ? ` • ATS ${atsAnalysis.score}` : ''}
+            <div className="flex items-center justify-center gap-1.5 font-label text-label-sm text-light-primary dark:text-dark-primary tabular-nums px-1.5 truncate">
+              <span className="truncate">
+                {fileCount} files • {relativeSavedText}
+              </span>
+              {isResumeDoc ? (
+                <div ref={mobileAtsRef} className="relative inline-flex shrink-0">
+                  <button
+                    type="button"
+                    aria-expanded={mobileAtsOpen}
+                    onClick={() => setMobileAtsOpen((prev) => !prev)}
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded-full border border-light-primary/35 dark:border-dark-primary/35 bg-light-primary/10 dark:bg-dark-primary/15 text-[11px] font-semibold"
+                  >
+                    <span>ATS {atsAnalysis.score}</span>
+                  </button>
+                  {mobileAtsOpen ? (
+                    <Suspense
+                      fallback={
+                        <div className="fixed left-3 right-3 top-[68px] h-44 rounded-lg border border-light-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-gutter-lg shadow-xl z-40 animate-pulse" />
+                      }
+                    >
+                      <LazyAtsScorePopover analysis={atsAnalysis} />
+                    </Suspense>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           </div>
           <div className="flex items-center gap-0.5 shrink-0">

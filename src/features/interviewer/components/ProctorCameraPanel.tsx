@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type React from 'react';
 import type { CameraStatus, FacePresenceStatus } from '@/features/interviewer/hooks/useInterviewerMedia';
 import type { ProctorEventItem } from '@/features/interviewer/types';
@@ -47,6 +48,8 @@ export function ProctorCameraPanel({
   onDragPointerDown,
   onResetPosition,
 }: ProctorCameraPanelProps) {
+  const [minimizedMobile, setMinimizedMobile] = useState(false);
+
   if (!proctoringEnabled) {
     return (
       <aside
@@ -92,11 +95,33 @@ export function ProctorCameraPanel({
         isDragging && 'opacity-95',
       )}
     >
+      {/* Mobile Minimized Pill (keeps video stream mounted invisibly so face proctoring never stops) */}
+      {minimizedMobile ? (
+        <button
+          type="button"
+          onClick={() => setMinimizedMobile(false)}
+          className={cn(
+            'sm:hidden rounded-full border bg-neutral-950/90 text-white px-2.5 py-1.5 shadow-lg flex items-center justify-between gap-1.5 text-[10px] font-label',
+            hasLiveWarning ? 'border-rose-500 ring-2 ring-rose-500/40' : 'border-white/20',
+          )}
+          title="Expand proctor camera preview"
+        >
+          <span className="inline-flex items-center gap-1 min-w-0">
+            <span className={cn('w-1.5 h-1.5 rounded-full shrink-0', hudMeta.dotClass)} aria-hidden="true" />
+            <span className="truncate">{integrityScorePct}% Trust</span>
+          </span>
+          <span className="material-symbols-outlined text-[14px] shrink-0" aria-hidden="true">
+            open_in_full
+          </span>
+        </button>
+      ) : null}
+
       {/* Sleek PiP Live Video Viewport */}
       <div
         title="Drag to move proctor window anywhere (double-click to snap back)"
         className={cn(
           'relative aspect-video rounded-2xl overflow-hidden border bg-neutral-950 shadow-lg flex items-center justify-center transition-all',
+          minimizedMobile && 'w-px h-px opacity-0 pointer-events-none absolute sm:relative sm:w-auto sm:h-auto sm:opacity-100 sm:pointer-events-auto',
           isDragging ? 'cursor-grabbing' : 'cursor-grab',
           hasLiveWarning
             ? 'border-2 border-rose-500 ring-2 ring-rose-500/40'
@@ -113,6 +138,22 @@ export function ProctorCameraPanel({
             cameraStatus !== 'active' && 'hidden',
           )}
         />
+
+        {/* Mobile Minimize Toggle Button */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setMinimizedMobile(true);
+          }}
+          aria-label="Minimize proctor camera view"
+          title="Minimize camera on mobile"
+          className="sm:hidden absolute bottom-1.5 right-1.5 z-10 w-6 h-6 rounded-full bg-black/65 text-white flex items-center justify-center hover:bg-black/80"
+        >
+          <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
+            close_fullscreen
+          </span>
+        </button>
 
         {/* Top Floating Glass Badges directly on Camera Feed */}
         <div className="absolute top-2 inset-x-2 flex items-center justify-between gap-2 pointer-events-none">
@@ -214,8 +255,8 @@ export function ProctorCameraPanel({
       )}
 
       {/* Compact Proctor Violation History Log */}
-      {proctorEvents.length > 0 && (
-        <div className="max-h-24 overflow-y-auto overscroll-contain flex flex-col gap-1">
+      {proctorEvents.length > 0 && !minimizedMobile && (
+        <div className="hidden sm:flex max-h-24 overflow-y-auto overscroll-contain flex-col gap-1">
           {proctorEvents.slice(0, 5).map((ev) => (
             <div
               key={ev.id}

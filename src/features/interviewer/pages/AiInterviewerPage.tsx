@@ -669,14 +669,14 @@ export function AiInterviewerPage() {
   return (
     <WorkspaceShell
       activeResumeId={activeDocId}
-      rightReserveClassName={phase !== 'completed' ? 'pr-[196px] sm:pr-64' : undefined}
+      rightReserveClassName={phase !== 'completed' ? 'sm:pr-64' : undefined}
     >
       <div className="relative flex-1 min-w-0 w-full flex flex-col gap-3">
         {/* Top Header */}
         <header
           className={cn(
             'flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-light-outline-variant/40 dark:border-dark-outline-variant/40',
-            phase !== 'completed' && 'pr-[196px] sm:pr-64',
+            phase !== 'completed' && 'sm:pr-64',
           )}
         >
           <div className="flex items-center gap-2.5 min-w-0">
@@ -723,7 +723,7 @@ export function AiInterviewerPage() {
             ref={proctorDrag.containerRef}
             style={proctorDrag.style}
             onClickCapture={proctorDrag.suppressClickIfDragged}
-            className="fixed top-2.5 right-2.5 sm:top-3 sm:right-3 z-40 w-[184px] sm:w-60"
+            className="fixed top-[106px] sm:top-3 right-2.5 sm:right-3 z-40 w-[134px] sm:w-60"
           >
             <ProctorCameraPanel
               proctoringEnabled={phase === 'live' ? Boolean(sessionConfig?.proctoringEnabled) : defaultProctoringEnabled}

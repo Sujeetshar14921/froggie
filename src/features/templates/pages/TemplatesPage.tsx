@@ -219,7 +219,7 @@ export function TemplatesPage() {
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-gutter-sm">
+            <div className="w-full sm:w-auto flex flex-wrap items-center gap-gutter-sm">
               {serverTemplates.length > 0 ? (
                 <input
                   type="text"
@@ -227,7 +227,7 @@ export function TemplatesPage() {
                   placeholder="Optional project name..."
                   value={customTitle}
                   onChange={(e) => setCustomTitle(e.target.value)}
-                  className="w-48 sm:w-60 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container px-3 py-1.5 font-body text-body-sm focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+                  className="w-full sm:w-56 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container px-3 py-1.5 font-body text-body-sm focus:border-light-primary focus:ring-1 focus:ring-light-primary"
                 />
               ) : null}
               <Button

@@ -189,7 +189,7 @@ function ToolbarButton({
       aria-pressed={active || undefined}
       onClick={onClick}
       className={cn(
-        'h-7 min-w-7 px-1.5 rounded inline-flex items-center justify-center gap-0.5 text-light-on-surface-variant dark:text-dark-on-surface-variant transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary',
+        'h-8 sm:h-7 min-w-8 sm:min-w-7 px-1.5 shrink-0 rounded inline-flex items-center justify-center gap-0.5 text-light-on-surface-variant dark:text-dark-on-surface-variant transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary',
         active
           ? 'bg-light-secondary-container text-light-on-secondary-container dark:bg-dark-secondary-container dark:text-dark-on-secondary-container'
           : 'hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high hover:text-light-on-surface dark:hover:text-dark-on-surface',
@@ -350,8 +350,9 @@ export function LatexFormatToolbar({
       ref={toolbarRef}
       role="toolbar"
       aria-label="LaTeX formatting toolbar"
-      className="relative shrink-0 flex flex-wrap items-center gap-0.5 px-gutter-md lg:px-gutter-lg py-1 border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface"
+      className="relative shrink-0 border-b border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface"
     >
+      <div className="flex flex-nowrap sm:flex-wrap items-center gap-0.5 overflow-x-auto no-scrollbar px-gutter-sm lg:px-gutter-lg py-1">
       {/* 1. Undo / Redo */}
       <ToolbarButton
         disabled={!canUndo}
@@ -527,6 +528,7 @@ export function LatexFormatToolbar({
           format_list_bulleted
         </span>
       </ToolbarButton>
+      </div>
 
       {/* --- Popovers --- */}
       {openPopover === 'heading' ? (

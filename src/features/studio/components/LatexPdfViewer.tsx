@@ -329,8 +329,9 @@ export const LatexPdfViewer = memo(function LatexPdfViewer({
     if (thumbnail) {
       return Math.max(360, containerWidth);
     }
-    const baseAtZoom = Math.round(794 * (zoom / 100));
-    return Math.max(240, Math.min(baseAtZoom, Math.max(280, containerWidth - 8)));
+    const fitWidth = Math.max(220, containerWidth - 8);
+    const baseWidth = Math.min(794, fitWidth);
+    return Math.max(200, Math.round(baseWidth * (zoom / 100)));
   }, [containerWidth, zoom, thumbnail]);
 
   if (loadError) {

@@ -100,13 +100,14 @@ export function JobQuickAddBar({
         </select>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+      <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 shrink-0">
         <Button
           variant="primary"
           size="sm"
           type="submit"
           icon="add"
           disabled={isSubmitting || !company.trim() || !role.trim()}
+          className="col-span-2 sm:col-span-1"
         >
           {isSubmitting ? 'Adding...' : 'Track Job'}
         </Button>

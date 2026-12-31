@@ -41,7 +41,7 @@ export function InterviewReadyHero({
   onStartInterview,
 }: InterviewReadyHeroProps) {
   return (
-    <div className="flex-1 min-h-0 flex flex-col max-w-3xl w-full mx-auto gap-5 pt-20 sm:pt-10 lg:pt-4 pb-6 justify-center items-center">
+    <div className="flex-1 min-h-0 flex flex-col max-w-3xl w-full mx-auto gap-5 pt-4 sm:pt-8 lg:pt-4 pb-6 justify-center items-center">
       <div className="flex flex-col items-center text-center gap-3 max-w-xl">
         <AiAnimatedOrb state={orbState} size="md" />
         <div className="flex flex-col gap-1">

@@ -250,7 +250,7 @@ export function InterviewLiveSession({
       {/* Conversation Transcript */}
       <section
         aria-label="Interview dialogue"
-        className="w-full flex-1 min-h-0 max-h-[320px] overflow-y-auto overscroll-contain flex flex-col gap-3 px-1 py-1"
+        className="w-full flex-1 min-h-0 max-h-[38dvh] sm:max-h-[320px] overflow-y-auto overscroll-contain flex flex-col gap-3 px-1 py-1"
       >
         {transcript.map((entry) => {
           const isCandidate = entry.speaker === 'candidate';
@@ -260,7 +260,7 @@ export function InterviewLiveSession({
             <div
               key={entry.id}
               className={cn(
-                'rounded-2xl px-4 py-2.5 text-body-sm max-w-[86%]',
+                'rounded-2xl px-3.5 sm:px-4 py-2.5 text-body-sm max-w-[92%] sm:max-w-[86%]',
                 isCandidate
                   ? 'self-end bg-light-primary text-light-on-primary shadow-xs'
                   : isCoach
@@ -311,7 +311,7 @@ export function InterviewLiveSession({
       {/* Answer Input Bar (Voice / Multi-Language / Text) */}
       <section
         aria-label="Interview response composer"
-        className="relative w-full rounded-[24px] border border-light-outline-variant/65 dark:border-dark-outline-variant/65 bg-light-surface-container-lowest dark:bg-dark-surface-container-low px-4 pt-3 pb-2.5 shadow-[0_6px_24px_-6px_rgba(23,29,22,0.08)] focus-within:border-light-primary dark:focus-within:border-dark-primary focus-within:ring-2 focus-within:ring-light-primary/15 flex flex-col gap-2 transition-all"
+        className="relative w-full rounded-[22px] sm:rounded-[24px] border border-light-outline-variant/65 dark:border-dark-outline-variant/65 bg-light-surface-container-lowest dark:bg-dark-surface-container-low px-3 sm:px-4 pt-2.5 sm:pt-3 pb-2.5 shadow-[0_6px_24px_-6px_rgba(23,29,22,0.08)] focus-within:border-light-primary dark:focus-within:border-dark-primary focus-within:ring-2 focus-within:ring-light-primary/15 flex flex-col gap-2 transition-all"
       >
         {(voiceError || pasteNotice) && (
           <div className="flex flex-col gap-0.5">

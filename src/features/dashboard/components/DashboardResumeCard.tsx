@@ -58,7 +58,7 @@ export function DashboardResumeCard({
     : [cleanPerson, cleanRole].filter(Boolean).join(' · ') || entryFile;
 
   return (
-    <div className="group px-5 lg:px-6 py-4 border-b last:border-b-0 border-light-outline-variant/50 dark:border-dark-outline-variant/50 hover:bg-light-surface-container-low/65 dark:hover:bg-dark-surface-container/50 transition-colors grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_88px_auto] lg:grid-cols-[minmax(0,1fr)_140px_96px_auto] items-center gap-4 lg:gap-6">
+    <div className="group px-4 sm:px-5 lg:px-6 py-3.5 sm:py-4 border-b last:border-b-0 border-light-outline-variant/50 dark:border-dark-outline-variant/50 hover:bg-light-surface-container-low/65 dark:hover:bg-dark-surface-container/50 transition-colors grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_88px_auto] lg:grid-cols-[minmax(0,1fr)_140px_96px_auto] items-center gap-3.5 lg:gap-6">
       {/* Column 1: Workspace Project Title + Concise Status */}
       <div className="min-w-0 flex items-center gap-3.5">
         <button
@@ -124,11 +124,11 @@ export function DashboardResumeCard({
       </div>
 
       {/* Column 4: Spacious Circular Action Controls */}
-      <div className="flex flex-wrap md:flex-nowrap items-center justify-start md:justify-end gap-2 shrink-0">
+      <div className="flex flex-wrap md:flex-nowrap items-center justify-start md:justify-end gap-1.5 sm:gap-2 shrink-0">
         <button
           type="button"
           onClick={onOpenEditor}
-          className="mr-1 px-4 py-1.5 rounded-full shrink-0 whitespace-nowrap bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary font-label text-label-sm inline-flex items-center gap-1.5 hover:opacity-95 transition-opacity"
+          className="flex-1 sm:flex-initial justify-center mr-0.5 px-4 py-2 sm:py-1.5 rounded-full shrink-0 whitespace-nowrap bg-light-primary text-light-on-primary dark:bg-dark-primary dark:text-dark-on-primary font-label text-label-sm inline-flex items-center gap-1.5 hover:opacity-95 transition-opacity"
         >
           <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
             edit_note

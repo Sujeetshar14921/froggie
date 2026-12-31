@@ -561,11 +561,11 @@ export function LatexEditorPanel() {
           </div>
         </div>
       ) : (
-      <div className="flex-1 min-h-[240px] lg:min-h-0 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest flex overflow-hidden font-mono text-mono-sm">
+      <div className="flex-1 min-h-[300px] sm:min-h-[360px] lg:min-h-0 rounded-md border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest flex overflow-hidden font-mono text-mono-sm">
         <div
           ref={lineNumRef}
           aria-hidden="true"
-          className="py-gutter-md px-gutter-md bg-light-surface-container-low dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant select-none text-right tabular-nums border-r border-light-outline-variant dark:border-dark-outline-variant leading-5 overflow-hidden"
+          className="py-gutter-md px-2 sm:px-gutter-md bg-light-surface-container-low dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant select-none text-right tabular-nums border-r border-light-outline-variant dark:border-dark-outline-variant leading-5 overflow-hidden"
         >
           {lines.map((_, idx) => {
             const isErr = errorLineSet.has(idx + 1);

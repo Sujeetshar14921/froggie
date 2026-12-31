@@ -14,6 +14,12 @@ describe('resolveRouteSeo', () => {
 
     const studio = resolveRouteSeo('/resume');
     expect(studio.canonicalPath).toBe('/resume');
+
+    for (const legalPath of ['/about', '/privacy']) {
+      const legalSeo = resolveRouteSeo(legalPath);
+      expect(legalSeo.canonicalPath).toBe(legalPath);
+      expect(legalSeo.robots).toContain('index');
+    }
   });
 
   it('marks auth-only recovery routes noindex and falls back cleanly on unknown URLs', () => {

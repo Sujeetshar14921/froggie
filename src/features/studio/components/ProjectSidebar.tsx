@@ -107,7 +107,13 @@ function buildFolderTree(
   return root;
 }
 
-export const ProjectSidebar = memo(function ProjectSidebar() {
+export const ProjectSidebar = memo(function ProjectSidebar({
+  mobileOpen = false,
+  onCloseMobile,
+}: {
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
+} = {}) {
   const dispatch = useAppDispatch();
   const { activeFilePath, expandedFolders, sidebarWidthPx } = useAppSelector(
     (state) => state.editorUi,
@@ -404,6 +410,7 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
         onClick={() => {
           if (!isRenaming) {
             dispatch(setActiveFilePath(file.path));
+            onCloseMobile?.();
           }
         }}
         onContextMenu={(e) => {
@@ -481,7 +488,7 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
                   void navigator.clipboard?.writeText(snippet);
                   dispatch(showToast({ message: `Copied \\includegraphics for ${fileName}` }));
                 }}
-                className="opacity-0 group-hover:opacity-100 focus:opacity-100 w-5 h-5 rounded flex items-center justify-center text-light-primary dark:text-dark-primary hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
+                className="opacity-80 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100 w-6 h-6 lg:w-5 lg:h-5 rounded flex items-center justify-center text-light-primary dark:text-dark-primary hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
               >
                 <span className="material-symbols-outlined text-[13px]" aria-hidden="true">
                   content_copy
@@ -515,7 +522,7 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
                 e.stopPropagation();
                 startRename('file', file.path, fileName);
               }}
-              className="opacity-0 group-hover:opacity-100 focus:opacity-100 w-5 h-5 rounded flex items-center justify-center hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
+              className="opacity-80 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100 w-6 h-6 lg:w-5 lg:h-5 rounded flex items-center justify-center hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
             >
               <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
                 edit
@@ -533,7 +540,7 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
                   dispatch(closeFileTab({ path: file.path, entryFile }));
                   dispatch(showToast({ message: `Deleted ${fileName}` }));
                 }}
-                className="opacity-0 group-hover:opacity-100 focus:opacity-100 w-5 h-5 rounded flex items-center justify-center text-light-error dark:text-dark-error hover:bg-light-error-container/50"
+                className="opacity-80 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100 w-6 h-6 lg:w-5 lg:h-5 rounded flex items-center justify-center text-light-error dark:text-dark-error hover:bg-light-error-container/50"
               >
                 <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
                   delete
@@ -615,7 +622,7 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
                   e.stopPropagation();
                   startInlineCreate('file', node.fullPath);
                 }}
-                className="opacity-0 group-hover:opacity-100 focus:opacity-100 w-5 h-5 rounded flex items-center justify-center hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
+                className="opacity-80 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100 w-6 h-6 lg:w-5 lg:h-5 rounded flex items-center justify-center hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
               >
                 <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
                   note_add
@@ -629,7 +636,7 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
                   e.stopPropagation();
                   startInlineCreate('folder', node.fullPath);
                 }}
-                className="opacity-0 group-hover:opacity-100 focus:opacity-100 w-5 h-5 rounded flex items-center justify-center hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
+                className="opacity-80 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100 w-6 h-6 lg:w-5 lg:h-5 rounded flex items-center justify-center hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
               >
                 <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
                   create_new_folder
@@ -643,7 +650,7 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
                   e.stopPropagation();
                   startRename('folder', node.fullPath, node.name);
                 }}
-                className="opacity-0 group-hover:opacity-100 focus:opacity-100 w-5 h-5 rounded flex items-center justify-center hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
+                className="opacity-80 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100 w-6 h-6 lg:w-5 lg:h-5 rounded flex items-center justify-center hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high"
               >
                 <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
                   edit
@@ -661,7 +668,7 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
                   }
                   dispatch(showToast({ message: `Deleted ${node.fullPath}/` }));
                 }}
-                className="opacity-0 group-hover:opacity-100 focus:opacity-100 w-5 h-5 rounded flex items-center justify-center text-light-error dark:text-dark-error hover:bg-light-error-container/50"
+                className="opacity-80 lg:opacity-0 lg:group-hover:opacity-100 focus:opacity-100 w-6 h-6 lg:w-5 lg:h-5 rounded flex items-center justify-center text-light-error dark:text-dark-error hover:bg-light-error-container/50"
               >
                 <span className="material-symbols-outlined text-[14px]" aria-hidden="true">
                   delete
@@ -690,63 +697,89 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
   };
 
   return (
-    <aside
-      ref={asideRef}
-      style={{ width: `${sidebarWidthPx}px` }}
-      className="hidden lg:flex shrink-0 h-full min-h-0 border-r border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low flex-col overflow-hidden relative"
-    >
-      {/* Top Project File Tree Header Icons */}
-      <div className="shrink-0 px-gutter-md py-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-gutter-xs">
-        <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant uppercase tracking-wider">
-          Project Files
-        </span>
-        <div className="flex items-center gap-0.5">
-          <button
-            type="button"
-            title="New .tex file inline"
-            aria-label="New file"
-            onClick={() => startInlineCreate('file', getToolbarTargetFolder())}
-            className="w-7 h-7 rounded flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high hover:text-light-primary dark:hover:text-dark-primary"
-          >
-            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-              note_add
-            </span>
-          </button>
-          <button
-            type="button"
-            title="New folder inline"
-            aria-label="New folder"
-            onClick={() => startInlineCreate('folder', '')}
-            className="w-7 h-7 rounded flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high hover:text-light-primary dark:hover:text-dark-primary"
-          >
-            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-              create_new_folder
-            </span>
-          </button>
-          <button
-            type="button"
-            title="Upload images (multiple allowed: avatar.jpg/png = template profile pic; other names = manual \includegraphics)"
-            aria-label="Upload images"
-            onClick={() => {
-              uploadTargetFolderRef.current = 'assets';
-              photoInputRef.current?.click();
-            }}
-            className="w-7 h-7 rounded flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high hover:text-light-primary dark:hover:text-dark-primary"
-          >
-            <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-              add_photo_alternate
-            </span>
-          </button>
-          <input
-            ref={photoInputRef}
-            type="file"
-            multiple
-            accept="image/png,image/jpeg,image/webp,image/gif"
-            className="sr-only"
-            onChange={(e) => void handlePhotoUpload(e)}
-          />
+    <>
+      {mobileOpen ? (
+        <div
+          aria-hidden="true"
+          onClick={() => onCloseMobile?.()}
+          className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px] lg:hidden"
+        />
+      ) : null}
+
+      <aside
+        ref={asideRef}
+        style={mobileOpen ? undefined : { width: `${sidebarWidthPx}px` }}
+        className={cn(
+          'shrink-0 border-r border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-low flex-col overflow-hidden',
+          mobileOpen
+            ? 'flex fixed inset-y-0 left-0 z-50 w-[min(86vw,320px)] h-dvh shadow-2xl lg:relative lg:z-auto lg:h-full lg:shadow-none'
+            : 'hidden lg:flex h-full min-h-0 relative',
+        )}
+      >
+        {/* Top Project File Tree Header Icons */}
+        <div className="shrink-0 px-gutter-md py-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-gutter-xs">
+          <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant uppercase tracking-wider">
+            Project Files
+          </span>
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              title="New .tex file inline"
+              aria-label="New file"
+              onClick={() => startInlineCreate('file', getToolbarTargetFolder())}
+              className="w-8 h-8 lg:w-7 lg:h-7 rounded flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high hover:text-light-primary dark:hover:text-dark-primary"
+            >
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                note_add
+              </span>
+            </button>
+            <button
+              type="button"
+              title="New folder inline"
+              aria-label="New folder"
+              onClick={() => startInlineCreate('folder', '')}
+              className="w-8 h-8 lg:w-7 lg:h-7 rounded flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high hover:text-light-primary dark:hover:text-dark-primary"
+            >
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                create_new_folder
+              </span>
+            </button>
+            <button
+              type="button"
+              title="Upload images (multiple allowed: avatar.jpg/png = template profile pic; other names = manual \includegraphics)"
+              aria-label="Upload images"
+              onClick={() => {
+                uploadTargetFolderRef.current = 'assets';
+                photoInputRef.current?.click();
+              }}
+              className="w-8 h-8 lg:w-7 lg:h-7 rounded flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high hover:text-light-primary dark:hover:text-dark-primary"
+            >
+              <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                add_photo_alternate
+              </span>
+            </button>
+            {mobileOpen ? (
+              <button
+                type="button"
+                aria-label="Close project files drawer"
+                onClick={() => onCloseMobile?.()}
+                className="lg:hidden w-8 h-8 rounded flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container-high"
+              >
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  close
+                </span>
+              </button>
+            ) : null}
+            <input
+              ref={photoInputRef}
+              type="file"
+              multiple
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              className="sr-only"
+              onChange={(e) => void handlePhotoUpload(e)}
+            />
+          </div>
         </div>
-      </div>
 
       {/* Scrollable Project Tree + Assets (supports drag & drop image uploads) */}
       <div
@@ -968,5 +1001,6 @@ export const ProjectSidebar = memo(function ProjectSidebar() {
         <div className="w-0.5 h-8 rounded-full bg-light-outline/60 dark:bg-dark-outline/60" />
       </div>
     </aside>
+    </>
   );
 });

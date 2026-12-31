@@ -28,7 +28,7 @@ export function DashboardHeader({
   return (
     <header className="flex flex-wrap items-center justify-between gap-gutter-md">
       <div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="w-full sm:w-auto flex flex-wrap items-center gap-2">
           <h1 className="font-headline text-headline-md lg:text-headline-lg text-light-on-surface dark:text-dark-on-surface">
             Dashboard
           </h1>
@@ -44,7 +44,7 @@ export function DashboardHeader({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="w-full sm:w-auto flex flex-wrap items-center gap-2">
         <input
           ref={headerZipRef}
           type="file"

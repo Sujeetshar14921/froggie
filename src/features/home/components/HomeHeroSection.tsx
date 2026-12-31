@@ -9,7 +9,7 @@ interface HomeHeroSectionProps {
  */
 export function HomeHeroSection({ isAuthenticated }: HomeHeroSectionProps) {
   return (
-    <section className="relative pt-10 pb-16 sm:pt-14 sm:pb-24 lg:pt-20 lg:pb-28 overflow-hidden">
+    <section className="relative pt-8 pb-12 sm:pt-14 sm:pb-24 lg:pt-20 lg:pb-28 overflow-hidden">
       {/* Soft Pond Glows */}
       <div
         aria-hidden="true"
@@ -71,27 +71,27 @@ export function HomeHeroSection({ isAuthenticated }: HomeHeroSectionProps) {
 
           {/* Open Hairline Metric Strip (No Cards) */}
           <div className="w-full max-w-lg pt-4 border-t border-light-outline-variant/65 dark:border-dark-outline-variant/65 grid grid-cols-3 divide-x divide-light-outline-variant/60 dark:divide-dark-outline-variant/60">
-            <div className="pr-4">
-              <div className="font-display text-headline-md font-bold text-light-on-surface dark:text-dark-on-surface">
+            <div className="pr-2 sm:pr-4">
+              <div className="font-display text-title-lg sm:text-headline-md font-bold text-light-on-surface dark:text-dark-on-surface">
                 Tectonic
               </div>
-              <div className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              <div className="font-body text-[11px] sm:text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
                 Real Tex Engine
               </div>
             </div>
-            <div className="px-4">
-              <div className="font-display text-headline-md font-bold text-light-on-surface dark:text-dark-on-surface">
+            <div className="px-2 sm:px-4">
+              <div className="font-display text-title-lg sm:text-headline-md font-bold text-light-on-surface dark:text-dark-on-surface">
                 90 +
               </div>
-              <div className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              <div className="font-body text-[11px] sm:text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
                 Curated Layouts
               </div>
             </div>
-            <div className="pl-4">
-              <div className="font-display text-headline-md font-bold text-light-on-surface dark:text-dark-on-surface">
+            <div className="pl-2 sm:pl-4">
+              <div className="font-display text-title-lg sm:text-headline-md font-bold text-light-on-surface dark:text-dark-on-surface">
                 11
               </div>
-              <div className="font-body text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+              <div className="font-body text-[11px] sm:text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
                 Interview Languages
               </div>
             </div>

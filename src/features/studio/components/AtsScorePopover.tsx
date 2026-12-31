@@ -10,7 +10,7 @@ export function AtsScorePopover({ analysis }: AtsScorePopoverProps) {
     <div
       role="dialog"
       aria-label="Resume ATS Parameter Breakdown"
-      className="absolute right-0 mt-gutter-sm w-80 sm:w-96 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-gutter-lg shadow-xl z-40"
+      className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-[68px] sm:top-auto sm:mt-gutter-sm sm:w-96 max-h-[80dvh] overflow-y-auto rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low p-gutter-lg shadow-xl z-40"
     >
       <div className="flex items-center justify-between gap-gutter-sm mb-gutter-md">
         <div>

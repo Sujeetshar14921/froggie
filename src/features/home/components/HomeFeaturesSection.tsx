@@ -6,7 +6,7 @@ import { HOME_FEATURES } from '@/features/home/constants/homeData';
  */
 export function HomeFeaturesSection() {
   return (
-    <section id="features" className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-16 sm:py-24">
+    <section id="features" className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-20">
       <div className="max-w-2xl mb-12">
         <span className="font-label text-label-sm uppercase tracking-[0.18em] text-light-primary dark:text-dark-primary">
           The Complete Suite
@@ -51,7 +51,7 @@ export function HomeFeaturesSection() {
             </div>
 
             {/* Middle: Full-Width Description + Highlights */}
-            <div className="lg:col-span-6 flex flex-col gap-2 min-w-0 pl-7 lg:pl-0">
+            <div className="lg:col-span-6 flex flex-col gap-2 min-w-0">
               <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant leading-relaxed">
                 {feat.description}
               </p>
@@ -66,7 +66,7 @@ export function HomeFeaturesSection() {
             </div>
 
             {/* Right: Direct Action Link */}
-            <div className="lg:col-span-2 flex lg:justify-end pl-7 lg:pl-0 shrink-0">
+            <div className="lg:col-span-2 flex lg:justify-end shrink-0">
               <Link
                 to={feat.ctaTo}
                 className="inline-flex items-center gap-1.5 font-label text-label-md font-semibold text-light-primary dark:text-dark-primary hover:underline underline-offset-4 whitespace-nowrap"

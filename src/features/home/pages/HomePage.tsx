@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import { HomeArchitectureSection } from '@/features/home/components/HomeArchitectureSection';
 import { HomeCapabilityMarquee } from '@/features/home/components/HomeCapabilityMarquee';
 import { HomeCtaSection } from '@/features/home/components/HomeCtaSection';
@@ -12,8 +14,17 @@ import { toggleTheme } from '@/features/studio/store/editorUiSlice';
 
 export function HomePage() {
   const dispatch = useAppDispatch();
+  const { hash } = useLocation();
   const theme = useAppSelector((state) => state.editorUi.theme);
   const { isAuthenticated, user } = useAppSelector((state) => state.auth);
+
+  useEffect(() => {
+    if (!hash) return;
+    const target = document.getElementById(hash.slice(1));
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [hash]);
 
   return (
     <div className="min-h-screen flex flex-col bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface overflow-x-clip">

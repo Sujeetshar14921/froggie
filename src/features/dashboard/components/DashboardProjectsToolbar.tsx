@@ -33,7 +33,7 @@ export function DashboardProjectsToolbar({
       <div
         role="tablist"
         aria-label="Filter resume projects"
-        className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-light-outline-variant/80 dark:border-dark-outline-variant/80 bg-light-surface-container-low dark:bg-dark-surface-container p-1"
+        className="w-full sm:w-auto inline-flex flex-nowrap sm:flex-wrap items-center gap-1 overflow-x-auto no-scrollbar rounded-xl border border-light-outline-variant/80 dark:border-dark-outline-variant/80 bg-light-surface-container-low dark:bg-dark-surface-container p-1"
       >
         {tabs.map((tab) => {
           const active = activeTab === tab.id;
@@ -45,7 +45,7 @@ export function DashboardProjectsToolbar({
               aria-selected={active}
               onClick={() => onChangeTab(tab.id)}
               className={cn(
-                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-label text-label-sm transition-colors',
+                'shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-label text-label-sm transition-colors',
                 active
                   ? 'bg-light-surface-container-lowest dark:bg-dark-surface-container-high text-light-primary dark:text-dark-primary font-semibold shadow-sm'
                   : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface',

@@ -35,7 +35,7 @@ function lazyWithRetry<T extends ComponentType<unknown>>(
           // Ignore storage error
         }
         window.location.reload();
-        return new Promise<never>(() => {});
+        return new Promise<never>(() => { });
       }
       throw err;
     }
@@ -104,6 +104,16 @@ const LazyAuthCallbackPage = lazyWithRetry(() =>
   })),
 );
 
+const LazyAboutPage = lazyWithRetry(() =>
+  import('@/features/legal/pages/AboutPage').then((m) => ({ default: m.AboutPage })),
+);
+
+const LazyPrivacyPolicyPage = lazyWithRetry(() =>
+  import('@/features/legal/pages/PrivacyPolicyPage').then((m) => ({
+    default: m.PrivacyPolicyPage,
+  })),
+);
+
 function RequireAuth({ children }: { children: ReactNode }) {
   const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);
   const user = useAppSelector((state) => state.auth.user);
@@ -169,9 +179,9 @@ function RootRedirect() {
     hashStr.includes('error_description=');
   const hasAuthQuery = Boolean(
     searchParams.get('code') ||
-      searchParams.get('token_hash') ||
-      searchParams.get('error') ||
-      searchParams.get('error_description'),
+    searchParams.get('token_hash') ||
+    searchParams.get('error') ||
+    searchParams.get('error_description'),
   );
 
   if (hasAuthHash || hasAuthQuery) {
@@ -270,6 +280,14 @@ const router = createBrowserRouter([
       {
         path: 'auth/callback',
         element: withSuspense(<LazyAuthCallbackPage />),
+      },
+      {
+        path: 'about',
+        element: withSuspense(<LazyAboutPage />),
+      },
+      {
+        path: 'privacy',
+        element: withSuspense(<LazyPrivacyPolicyPage />),
       },
       {
         path: '*',

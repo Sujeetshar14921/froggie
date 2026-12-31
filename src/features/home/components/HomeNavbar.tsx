@@ -1,8 +1,9 @@
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import type { AuthUser } from '@/features/auth/types';
 import { Button } from '@/shared/ui/Button';
 import { UserAvatar } from '@/shared/ui/UserAvatar';
 import { FroggieLogo } from '@/shared/ui/FroggieLogo';
+import { cn } from '@/shared/utils/cn';
 
 interface HomeNavbarProps {
   isAuthenticated: boolean;
@@ -20,9 +21,21 @@ export function HomeNavbar({
   theme,
   onToggleTheme,
 }: HomeNavbarProps) {
+  const { pathname, hash } = useLocation();
+  const onAboutPage = pathname === '/about';
+  const onHomePage = pathname === '/';
+
+  const navLinkClass = (active: boolean) =>
+    cn(
+      'whitespace-nowrap transition-colors',
+      active
+        ? 'font-semibold text-light-primary dark:text-dark-primary'
+        : 'hover:text-light-primary dark:hover:text-dark-primary',
+    );
+
   return (
-    <header className="sticky top-0 z-40 border-b border-light-outline-variant/55 dark:border-dark-outline-variant/55 bg-light-surface/80 dark:bg-dark-surface/80 backdrop-blur-md">
-      <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2 sm:gap-4">
+    <header className="sticky top-0 z-40 border-b border-light-outline-variant/55 dark:border-dark-outline-variant/55 bg-light-surface/85 dark:bg-dark-surface/85 backdrop-blur-md">
+      <div className="max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
         <div className="flex-1 flex items-center justify-start min-w-0">
           <FroggieLogo to="/" className="hidden sm:flex" />
           <FroggieLogo to="/" compact className="flex sm:hidden" />
@@ -30,26 +43,29 @@ export function HomeNavbar({
 
         <nav
           aria-label="Primary landing navigation"
-          className="flex items-center justify-center gap-4 sm:gap-8 shrink-0 font-label text-[12px] sm:text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant"
+          className="hidden md:flex items-center justify-center gap-7 shrink-0 font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant"
         >
-          <a
-            href="#features"
-            className="font-semibold text-light-primary dark:text-dark-primary whitespace-nowrap transition-colors"
+          <Link
+            to="/#features"
+            className={navLinkClass(onHomePage && (!hash || hash === '#features'))}
           >
             Features
-          </a>
-          <a
-            href="#workflow"
-            className="whitespace-nowrap hover:text-light-primary dark:hover:text-dark-primary transition-colors"
+          </Link>
+          <Link
+            to="/#workflow"
+            className={navLinkClass(onHomePage && hash === '#workflow')}
           >
             Workflow
-          </a>
-          <a
-            href="#feedback"
-            className="whitespace-nowrap hover:text-light-primary dark:hover:text-dark-primary transition-colors"
+          </Link>
+          <Link to="/about" className={navLinkClass(onAboutPage)}>
+            About
+          </Link>
+          <Link
+            to="/#feedback"
+            className={navLinkClass(onHomePage && hash === '#feedback')}
           >
             Feedback
-          </a>
+          </Link>
         </nav>
 
         <div className="flex-1 flex items-center justify-end gap-1.5 sm:gap-2.5 min-w-0">
@@ -84,6 +100,34 @@ export function HomeNavbar({
           )}
         </div>
       </div>
+
+      {/* Mobile Compact Sub-Nav Strip */}
+      <nav
+        aria-label="Mobile landing navigation"
+        className="md:hidden border-t border-light-outline-variant/40 dark:border-dark-outline-variant/40 px-4 py-2 flex items-center justify-around gap-3 overflow-x-auto no-scrollbar font-label text-[12px] text-light-on-surface-variant dark:text-dark-on-surface-variant"
+      >
+        <Link
+          to="/#features"
+          className={navLinkClass(onHomePage && (!hash || hash === '#features'))}
+        >
+          Features
+        </Link>
+        <Link
+          to="/#workflow"
+          className={navLinkClass(onHomePage && hash === '#workflow')}
+        >
+          Workflow
+        </Link>
+        <Link to="/about" className={navLinkClass(onAboutPage)}>
+          About
+        </Link>
+        <Link
+          to="/#feedback"
+          className={navLinkClass(onHomePage && hash === '#feedback')}
+        >
+          Feedback
+        </Link>
+      </nav>
     </header>
   );
 }

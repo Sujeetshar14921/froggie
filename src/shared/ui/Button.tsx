@@ -20,14 +20,14 @@ const VARIANT_CLASSES: Record<ButtonVariant, string> = {
     'border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-primary',
   ghost:
     'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container',
-  icon: 'w-8 h-8 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container',
+  icon: 'w-9 h-9 sm:w-8 sm:h-8 rounded text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container',
   danger:
     'bg-light-error text-light-on-error dark:bg-dark-error dark:text-dark-on-error hover:opacity-95',
 };
 
 const SIZE_CLASSES: Record<'sm' | 'md', string> = {
-  sm: 'px-gutter-sm py-gutter-xs text-label-md',
-  md: 'px-gutter-md py-gutter-xs text-label-lg',
+  sm: 'min-h-[36px] sm:min-h-0 px-gutter-sm py-1.5 sm:py-gutter-xs text-label-md',
+  md: 'min-h-[40px] sm:min-h-0 px-gutter-md py-2 sm:py-gutter-xs text-label-lg',
 };
 
 export function Button({

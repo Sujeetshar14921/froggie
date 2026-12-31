@@ -371,6 +371,8 @@ export function FroggieCopilotWidget() {
     | 'top-right'
     | 'bottom-left'
     | 'bottom-right';
+  const hasStickyMobileBar =
+    pathname === '/resume' || pathname.startsWith('/resume/') || pathname === '/ats' || pathname.startsWith('/ats/');
 
   return (
     <div
@@ -378,7 +380,8 @@ export function FroggieCopilotWidget() {
       style={widgetDrag.style}
       onClickCapture={widgetDrag.suppressClickIfDragged}
       className={cn(
-        'fixed bottom-4 right-4 z-50 flex gap-2.5 print:hidden',
+        'fixed right-3 sm:right-4 z-50 flex gap-2.5 print:hidden',
+        hasStickyMobileBar ? 'bottom-20 lg:bottom-4' : 'bottom-4',
         widgetDrag.side === 'left' ? 'items-start' : 'items-end',
         widgetDrag.verticalAnchor === 'top' ? 'flex-col-reverse' : 'flex-col',
         !widgetDrag.isDragging && 'transition-[left,right,top,bottom] duration-200 ease-out',
@@ -393,11 +396,11 @@ export function FroggieCopilotWidget() {
             height: `${panelResize.size.height}px`,
           }}
           className={cn(
-            'relative flex flex-col max-w-[calc(100vw-1.5rem)] max-h-[calc(100dvh-5.5rem)] min-w-[320px] min-h-[360px] rounded-xl border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low shadow-2xl overflow-hidden',
+            'relative flex flex-col max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-6.5rem)] sm:max-h-[calc(100dvh-5.5rem)] min-w-[min(290px,calc(100vw-1rem))] min-h-[340px] rounded-xl border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container-low shadow-2xl overflow-hidden',
             !panelResize.isResizing && 'transition-[width,height] duration-150 ease-out',
           )}
         >
-          {/* Stretch / Resize Drag Handles (adapt to whichever screen side Copilot is snapped to) */}
+          {/* Stretch / Resize Drag Handles (desktop/tablet touch) */}
           <div
             role="separator"
             aria-label="Drag corner to resize Froggie Copilot panel"
@@ -405,7 +408,7 @@ export function FroggieCopilotWidget() {
             onPointerDown={(e) => panelResize.startResize(cornerHandle, e)}
             onDoubleClick={panelResize.resetSize}
             className={cn(
-              'group/corner absolute z-20 w-5 h-5 touch-none flex p-1',
+              'hidden sm:flex group/corner absolute z-20 w-5 h-5 touch-none p-1',
               verticalHandle === 'top' ? 'top-0 items-start' : 'bottom-0 items-end',
               horizontalHandle === 'left' ? 'left-0 justify-start' : 'right-0 justify-end',
               cornerHandle === 'top-left' || cornerHandle === 'bottom-right'
@@ -443,7 +446,7 @@ export function FroggieCopilotWidget() {
             onPointerDown={(e) => panelResize.startResize(horizontalHandle, e)}
             onDoubleClick={panelResize.resetSize}
             className={cn(
-              'absolute top-5 bottom-5 z-10 w-1.5 cursor-ew-resize touch-none hover:bg-light-primary/35 dark:hover:bg-dark-primary/40 transition-colors',
+              'hidden sm:block absolute top-5 bottom-5 z-10 w-1.5 cursor-ew-resize touch-none hover:bg-light-primary/35 dark:hover:bg-dark-primary/40 transition-colors',
               horizontalHandle === 'left' ? 'left-0' : 'right-0',
             )}
           />
@@ -455,7 +458,7 @@ export function FroggieCopilotWidget() {
             onPointerDown={(e) => panelResize.startResize(verticalHandle, e)}
             onDoubleClick={panelResize.resetSize}
             className={cn(
-              'absolute left-5 right-5 z-10 h-1.5 cursor-ns-resize touch-none hover:bg-light-primary/35 dark:hover:bg-dark-primary/40 transition-colors',
+              'hidden sm:block absolute left-5 right-5 z-10 h-1.5 cursor-ns-resize touch-none hover:bg-light-primary/35 dark:hover:bg-dark-primary/40 transition-colors',
               verticalHandle === 'top' ? 'top-0' : 'bottom-0',
             )}
           />
@@ -534,7 +537,7 @@ export function FroggieCopilotWidget() {
                 onClick={panelResize.toggleExpanded}
                 title={panelResize.isExpanded ? 'Restore compact size' : 'Expand Copilot panel'}
                 aria-label={panelResize.isExpanded ? 'Restore compact size' : 'Expand Copilot panel'}
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high"
+                className="hidden sm:flex w-8 h-8 rounded-lg items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high"
               >
                 <span className="material-symbols-outlined text-[18px]">
                   {panelResize.isExpanded ? 'close_fullscreen' : 'open_in_full'}
