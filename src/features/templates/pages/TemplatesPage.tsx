@@ -20,7 +20,7 @@ import { useAppDispatch, useAppSelector } from '@/app/store';
 import { useCreateResumeFromServerTemplateMutation, useCreateResumeMutation, useListResumesQuery, useSaveResumeMutation } from '@/features/studio/api/studioApi';
 import { useListServerTemplatesQuery } from '@/features/templates/api/templatesApi';
 import { resetFileTabs, setFolderExpanded, showToast } from '@/features/studio/store/editorUiSlice';
-import { loadFreshTemplateProject } from '@/features/studio/store/resumeHistorySlice';
+import { hydrateResume, loadFreshTemplateProject } from '@/features/studio/store/resumeHistorySlice';
 import type { ServerTemplateItem } from '@/features/studio/types/resume';
 
 export function TemplatesPage() {
@@ -71,9 +71,15 @@ export function TemplatesPage() {
         template: 'blank',
         documentKind: 'document',
       }).unwrap();
+      const targetEntryFile = created.entryFile || DEFAULT_ENTRY_FILE;
+      dispatch(hydrateResume(created));
+      dispatch(resetFileTabs(targetEntryFile));
+      for (const folder of created.folders ?? []) {
+        dispatch(setFolderExpanded({ folder, expanded: true }));
+      }
       dispatch(showToast({ message: `Created blank main.tex project "${created.title}"`, variant: 'success' }));
       navigate(
-        `/resume?id=${encodeURIComponent(created.id)}&file=${encodeURIComponent(created.entryFile || DEFAULT_ENTRY_FILE)}`,
+        `/resume?id=${encodeURIComponent(created.id)}&file=${encodeURIComponent(targetEntryFile)}`,
       );
     } catch {
       dispatch(showToast({ message: 'Unable to create blank LaTeX document.', variant: 'error' }));
@@ -124,6 +130,12 @@ export function TemplatesPage() {
 
     try {
       const created = await createFromServerTemplate({ template: tpl, title }).unwrap();
+      const targetEntryFile = created.entryFile || defaultEntryForKind;
+      dispatch(hydrateResume(created));
+      dispatch(resetFileTabs(targetEntryFile));
+      for (const folder of created.folders ?? []) {
+        dispatch(setFolderExpanded({ folder, expanded: true }));
+      }
       dispatch(
         showToast({
           message: `Created ${kindLabel} "${created.title}"`,
@@ -131,7 +143,7 @@ export function TemplatesPage() {
         }),
       );
       navigate(
-        `/resume?id=${encodeURIComponent(created.id)}&file=${encodeURIComponent(created.entryFile || defaultEntryForKind)}`,
+        `/resume?id=${encodeURIComponent(created.id)}&file=${encodeURIComponent(targetEntryFile)}`,
       );
     } catch {
       dispatch(showToast({ message: 'Unable to create project from template.', variant: 'error' }));
@@ -203,7 +215,7 @@ export function TemplatesPage() {
                 Templates Gallery{serverTemplates.length > 0 ? ` (${serverTemplates.length})` : ''}
               </h1>
               <p className="font-body text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                Resume, Cover Letter, Research Paper, Book, Academic Document, Presentation, ya Certificate choose karein — sabhi templates apni complete file/folder structure aur <code className="font-mono text-[12px]">main.tex</code> entry ke saath khulte hain.
+                Resume, Cover Letter, Research Paper, Presentation, ya Certificate choose karein — Books ya custom documents aap seedha Blank Document (<code className="font-mono text-[12px]">main.tex</code>) se Studio me bana sakte hain.
               </p>
             </div>
 

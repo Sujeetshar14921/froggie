@@ -2,8 +2,30 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { apiFetchArrayBuffer } from '@/shared/api/apiClient';
+import { applyPdfRuntimePolyfills, resolvePdfWorkerUrl } from '@/shared/utils/polyfills';
 
-pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+applyPdfRuntimePolyfills();
+pdfjsLib.GlobalWorkerOptions.workerSrc = resolvePdfWorkerUrl(pdfWorkerUrl);
+
+const MAX_THUMBNAIL_CONCURRENT_FETCHES = 2;
+let activeThumbnailFetches = 0;
+const thumbnailFetchQueue: Array<() => void> = [];
+
+async function withThumbnailFetchSlot<T>(task: () => Promise<T>): Promise<T> {
+  if (activeThumbnailFetches >= MAX_THUMBNAIL_CONCURRENT_FETCHES) {
+    await new Promise<void>((resolve) => {
+      thumbnailFetchQueue.push(resolve);
+    });
+  }
+  activeThumbnailFetches += 1;
+  try {
+    return await task();
+  } finally {
+    activeThumbnailFetches -= 1;
+    const next = thumbnailFetchQueue.shift();
+    if (next) next();
+  }
+}
 
 const MAX_PDF_URL_CACHE_ENTRIES = 100;
 const pdfBytesCache = new Map<string, Uint8Array>();
@@ -246,7 +268,9 @@ export const LatexPdfViewer = memo(function LatexPdfViewer({
         } else if (pdfUrl) {
           let bytes = getCachedPdfBytes(pdfUrl);
           if (!bytes) {
-            const buffer = await apiFetchArrayBuffer(pdfUrl, abortController.signal);
+            const buffer = thumbnail
+              ? await withThumbnailFetchSlot(() => apiFetchArrayBuffer(pdfUrl, abortController.signal))
+              : await apiFetchArrayBuffer(pdfUrl, abortController.signal);
             if (cancelled) return;
             bytes = new Uint8Array(buffer);
             storeCachedPdfBytes(pdfUrl, bytes);
@@ -287,7 +311,7 @@ export const LatexPdfViewer = memo(function LatexPdfViewer({
       abortController.abort();
       void activeTask?.destroy();
     };
-  }, [decodedBytes, pdfUrl, maxPages]);
+  }, [decodedBytes, pdfUrl, maxPages, thumbnail]);
 
   const handlePageRendered = useCallback(
     (pageNum: number, aspectRatio: number, links: PdfLinkHotspot[]) => {

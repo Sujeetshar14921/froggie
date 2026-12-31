@@ -46,22 +46,6 @@ export const TEMPLATE_CATEGORIES: readonly TemplateCategoryConfig[] = [
     description: 'IEEE, ACM, NeurIPS, Springer, Elsevier & arXiv publications with math, tables & TikZ figures.',
   },
   {
-    kind: 'book',
-    label: 'Books',
-    badge: 'Book',
-    icon: 'menu_book',
-    aspect: 'portrait',
-    description: 'Technical handbooks, university textbooks, monographs & literary chapter spreads.',
-  },
-  {
-    kind: 'academic',
-    label: 'Academic Documents',
-    badge: 'Academic',
-    icon: 'school',
-    aspect: 'portrait',
-    description: 'PhD proposals, lab reports, course syllabi, exam papers, problem sets & grant proposals.',
-  },
-  {
     kind: 'presentation',
     label: 'Presentations',
     badge: 'Slides 16:9',

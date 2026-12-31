@@ -322,23 +322,12 @@ export function matchPageFeatureCommand(params: {
       actions: [{ type: 'navigate', route: '/templates?kind=research-paper', label: 'Research Paper Templates' }],
     };
   }
-  if (/\bbooks?\s+templates?\b/i.test(lower)) {
-    navigate('/templates?kind=book');
-    emitPageCommand({ scope: 'templates', action: 'set_kind', kind: 'book' });
-    return {
-      reply: 'Opened Book Templates!',
-      spokenReply: 'Opened Book Templates.',
-      actions: [{ type: 'navigate', route: '/templates?kind=book', label: 'Book Templates' }],
-    };
-  }
-  if (/\bacademic(?:\s+documents?)?\s+templates?\b/i.test(lower)) {
-    navigate('/templates?kind=academic');
-    emitPageCommand({ scope: 'templates', action: 'set_kind', kind: 'academic' });
-    return {
-      reply: 'Opened Academic Document Templates!',
-      spokenReply: 'Opened Academic Document Templates.',
-      actions: [{ type: 'navigate', route: '/templates?kind=academic', label: 'Academic Document Templates' }],
-    };
+  if (/\b(?:books?|academic(?:\s+documents?)?)\s+templates?\b/i.test(lower)) {
+    return sendToPage(
+      '/resume',
+      { scope: 'studio', action: 'compile' },
+      'Books and academic manuscripts can be created directly in LaTeX Studio from a blank main.tex project.',
+    );
   }
   if (/\b(?:presentations?|slides?|decks?)\s+templates?\b/i.test(lower)) {
     navigate('/templates?kind=presentation');

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useState } from 'react';
-import { buildApiUrl } from '@/shared/api/apiClient';
+import { buildApiUrl, getApiBaseUrl } from '@/shared/api/apiClient';
 import type { ServerTemplateItem } from '@/features/studio/types/resume';
 import { LatexPdfViewer } from '@/features/studio/components/LatexPdfViewer';
 
@@ -90,6 +90,9 @@ export const TemplateThumbnail = memo(function TemplateThumbnail({
   );
   const isNetworkDown = isNetworkFetchError(compileError);
 
+  const apiBase = getApiBaseUrl() || (typeof window !== 'undefined' ? window.location.origin : '');
+  const isLocalBackend = /^https?:\/\/(?:localhost|127\.0\.0\.1)\b/i.test(apiBase);
+
   return (
     <div
       ref={ref}
@@ -133,7 +136,9 @@ export const TemplateThumbnail = memo(function TemplateThumbnail({
             </span>
             <span className="font-body text-[10px] line-clamp-3 opacity-90">
               {isNetworkDown
-                ? 'Start froggie-backend (port 4000) and click Refresh DB to load real PDF.'
+                ? isLocalBackend
+                  ? `Start froggie-backend (${apiBase}) and click Refresh DB to load real PDF.`
+                  : 'Preview server busy, restarting, or timed out — click Refresh DB to retry.'
                 : compileError}
             </span>
           </div>

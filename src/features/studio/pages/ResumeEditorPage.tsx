@@ -98,8 +98,9 @@ export function ResumeEditorPage() {
   const { present, latexSource, compiledLatexSource, needsAutoCompile, latexDiagnostic } =
     useAppSelector((state) => state.resumeHistory);
 
+  const explicitRequestedId = searchParams.get('id') || routeResumeId || '';
   const requestedResumeId =
-    searchParams.get('id') || routeResumeId || present.id || DEFAULT_RESUME_ID;
+    explicitRequestedId || present.id || DEFAULT_RESUME_ID;
   const { data: cachedResume, isLoading, isError, refetch } = useGetResumeQuery(requestedResumeId);
   const { data: serverTemplates = [] } = useListServerTemplatesQuery();
   const [saveResume] = useSaveResumeMutation();
@@ -150,9 +151,12 @@ export function ResumeEditorPage() {
   );
 
   useEffect(() => {
+    const matchesRequested =
+      cachedResume?.id === requestedResumeId ||
+      (!explicitRequestedId && requestedResumeId === DEFAULT_RESUME_ID);
     if (
       cachedResume &&
-      cachedResume.id === requestedResumeId &&
+      matchesRequested &&
       hydratedIdRef.current !== cachedResume.id
     ) {
       hydratedIdRef.current = cachedResume.id;
@@ -189,6 +193,13 @@ export function ResumeEditorPage() {
     }
     setSearchParams(
       (prev) => {
+        if (
+          prev.get('id') === present.id &&
+          prev.get('file') === activeFilePath &&
+          !prev.has('preview')
+        ) {
+          return prev;
+        }
         const next = new URLSearchParams(prev);
         next.set('id', present.id);
         next.set('file', activeFilePath);
@@ -256,6 +267,7 @@ export function ResumeEditorPage() {
       const filesSnapshot = JSON.parse(JSON.stringify(projectFiles)) as typeof projectFiles;
       const sourceSnapshot = latexSource;
       const entrySnapshot = entryFile;
+      const docIdSnapshot = present.id;
       dispatch(setRefreshingPreview(true));
       const startedAt = Date.now();
       let toastPayload: { message: string; variant: 'success' | 'error' } | null = null;
@@ -276,6 +288,7 @@ export function ResumeEditorPage() {
             engine: result.engine,
             log: result.log,
             filesSnapshot,
+            docId: docIdSnapshot,
           }),
         );
         if (!options?.silent || !result.success) {
@@ -307,6 +320,7 @@ export function ResumeEditorPage() {
       entryFile,
       isRefreshingPreview,
       latexSource,
+      present.id,
       present.template,
       projectFiles,
       triggerCompile,
@@ -314,9 +328,28 @@ export function ResumeEditorPage() {
   );
 
   useEffect(() => {
-    if (!needsAutoCompile || isLoading || isRefreshingPreview) return;
+    if (!needsAutoCompile || isRefreshingPreview) return;
+    const preHydratedMatch = Boolean(explicitRequestedId && present.id === explicitRequestedId);
+    if (isLoading && !preHydratedMatch) return;
+    if (explicitRequestedId && present.id !== explicitRequestedId) return;
+    if (
+      cachedResume &&
+      (cachedResume.id === requestedResumeId || (!explicitRequestedId && requestedResumeId === DEFAULT_RESUME_ID)) &&
+      hydratedIdRef.current !== cachedResume.id
+    ) {
+      return;
+    }
     void handleCompileLatex({ silent: true });
-  }, [needsAutoCompile, isLoading, isRefreshingPreview, handleCompileLatex]);
+  }, [
+    needsAutoCompile,
+    isLoading,
+    isRefreshingPreview,
+    explicitRequestedId,
+    present.id,
+    cachedResume,
+    requestedResumeId,
+    handleCompileLatex,
+  ]);
 
   useEffect(() => {
     const onCompileRequest = () => {

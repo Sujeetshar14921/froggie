@@ -134,6 +134,22 @@
   animation: froggie-float 4.2s ease-in-out infinite;
 }
 
+/* Google AdSense & Auto-Ads friendly alignment on Templates gallery */
+.templates-ad-layout .google-auto-placed {
+  grid-column: 1 / -1;
+  width: 100% !important;
+  max-width: 100% !important;
+  margin: 12px 0 !important;
+  overflow: hidden;
+  border-radius: 0.75rem;
+}
+
+.templates-ad-layout ins.adsbygoogle[data-ad-status='unfilled'] {
+  display: none !important;
+  height: 0 !important;
+  min-height: 0 !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .froggie-marquee-track,
   .froggie-float-slow {

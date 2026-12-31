@@ -342,8 +342,6 @@ describe('tryExecuteLocalCommand (sub-second local actions)', () => {
 
     for (const [phrase, expectedKind] of [
       ['Show research paper templates', 'research-paper'],
-      ['Open book templates', 'book'],
-      ['Show academic document templates', 'academic'],
       ['Open presentation templates', 'presentation'],
       ['Show certificate templates', 'certificate'],
     ] as const) {
@@ -470,13 +468,11 @@ describe('clampCopilotPanelSize', () => {
 });
 
 describe('extended document kinds & template categories', () => {
-  it('exposes all 7 document template categories, opens blank main.tex cleanly, and preserves template folders', () => {
+  it('exposes 5 focused document template categories, opens blank main.tex cleanly, and preserves template folders', () => {
     expect(TEMPLATE_CATEGORIES.map((c) => c.kind)).toEqual([
       'resume',
       'cover-letter',
       'research-paper',
-      'book',
-      'academic',
       'presentation',
       'certificate',
     ]);

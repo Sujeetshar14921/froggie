@@ -148,7 +148,7 @@ const initialState: ResumeHistoryState = {
   compiledFiles: JSON.parse(JSON.stringify(initialPresent.files ?? [])) as ProjectFile[],
   compiledPdfBase64: null,
   compiledPdfDigest: '',
-  needsAutoCompile: true,
+  needsAutoCompile: false,
   compileEngine: null,
   compileLog: '',
   lastCompiledAt: new Date().toISOString(),
@@ -163,15 +163,21 @@ const resumeHistorySlice = createSlice({
     hydrateResume(state, action: PayloadAction<ResumeDocument>) {
       const hydrated = ensureDocFiles(action.payload);
       const changedDoc = state.present.id !== hydrated.id;
+      const nextDigest = computeProjectFilesDigest(
+        hydrated.files ?? [],
+        getEntryFilePath(hydrated),
+      );
+      const hasValidCompiledPdf =
+        !changedDoc && Boolean(state.compiledPdfBase64) && nextDigest === state.compiledPdfDigest;
       state.past = [];
       state.future = [];
-      if (changedDoc) {
+      if (!hasValidCompiledPdf) {
         state.compiledPdfBase64 = null;
         state.compiledPdfDigest = '';
         state.compileEngine = null;
         state.compileLog = '';
       }
-      compileProjectSnapshot(state, hydrated, true, true);
+      compileProjectSnapshot(state, hydrated, true, !hasValidCompiledPdf);
     },
 
     updateFileContent(
@@ -756,6 +762,7 @@ const resumeHistorySlice = createSlice({
         engine?: string;
         log?: string;
         filesSnapshot?: ProjectFile[];
+        docId?: string;
       }>,
     ) {
       const curDoc = JSON.parse(JSON.stringify(current(state.present))) as ResumeDocument;
@@ -767,6 +774,19 @@ const resumeHistorySlice = createSlice({
       const filesSnapshot = JSON.parse(
         JSON.stringify(action.payload.filesSnapshot ?? curDoc.files ?? []),
       ) as ProjectFile[];
+      const compiledDigest = computeProjectFilesDigest(filesSnapshot, entryFile);
+      const currentDigest = computeProjectFilesDigest(curDoc.files ?? [], entryFile);
+      const switchedDoc = Boolean(action.payload.docId && action.payload.docId !== curDoc.id);
+      const staleAutoCompileResult =
+        Boolean(action.payload.filesSnapshot) &&
+        compiledDigest !== currentDigest &&
+        (state.needsAutoCompile || state.compiledPdfBase64 === null);
+
+      if (switchedDoc || staleAutoCompileResult) {
+        state.needsAutoCompile = true;
+        return;
+      }
+
       const merged = resolveProjectSource(filesSnapshot, entryFile);
       const effectiveDiag = action.payload.diagnostic;
 
@@ -811,6 +831,8 @@ const resumeHistorySlice = createSlice({
       state.future = [];
       state.compiledPdfBase64 = null;
       state.compiledPdfDigest = '';
+      state.compileEngine = null;
+      state.compileLog = '';
 
       const updated = createDocumentFromServerTemplate(template, {
         id: customId ?? curDoc.id,

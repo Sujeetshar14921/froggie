@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   getTemplateAspectClass,
   getTemplateMeta,
@@ -6,6 +6,7 @@ import {
   TEMPLATE_CATEGORIES,
 } from '@/features/templates/constants/templates';
 import type { DocumentKind, ServerTemplateItem } from '@/features/studio/types/resume';
+import { GoogleAdSlot } from '@/shared/ui/GoogleAdSlot';
 import { cn } from '@/shared/utils/cn';
 import { TemplateThumbnail } from './TemplateThumbnail';
 
@@ -38,8 +39,8 @@ function classifyTemplateLayout(tpl: ServerTemplateItem) {
 }
 
 /**
- * Displays Resume, Cover Letter, Research Paper, Book, Academic Document, and Presentation
- * LaTeX templates with full-page Tectonic PDF previews.
+ * Displays Resume, Cover Letter, Research Paper, Presentation, and Certificate
+ * LaTeX templates with full-page Tectonic PDF previews and structured Google AdSense regions.
  */
 export function TemplatesGallery({
   templates,
@@ -90,6 +91,15 @@ export function TemplatesGallery({
     selectedKind === 'all'
       ? templates
       : templatesByKind.get(activeCategory.kind) ?? [];
+
+  const templateChunks = useMemo(() => {
+    const chunkSize = 6; // Two complete 3-card desktop rows per section so in-feed ads stay aligned
+    const chunks: ServerTemplateItem[][] = [];
+    for (let idx = 0; idx < visibleTemplates.length; idx += chunkSize) {
+      chunks.push(visibleTemplates.slice(idx, idx + chunkSize));
+    }
+    return chunks;
+  }, [visibleTemplates]);
 
   const handleSelectTab = (kind: TemplateFilterTab) => {
     setSelectedKind(kind);
@@ -147,7 +157,7 @@ export function TemplatesGallery({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="templates-ad-layout space-y-5">
       <div className="space-y-2.5 pb-3 border-b border-light-outline-variant/60 dark:border-dark-outline-variant/60">
         <div
           role="tablist"
@@ -215,92 +225,109 @@ export function TemplatesGallery({
         </div>
       </div>
 
+      <GoogleAdSlot placement="templates-top" format="horizontal" />
+
       {visibleTemplates.length === 0 ? (
         <div className="py-12 px-6 text-center rounded-xl border border-dashed border-light-outline-variant dark:border-dark-outline-variant">
           <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
-            No {activeCategory.label.toLowerCase()} templates found yet. Refreshing backend cache or switch another category tab above.
+            No {activeCategory.label.toLowerCase()} templates found yet. Click Blank Document (main.tex) above to craft one inside Studio, or switch category tabs.
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 items-start gap-x-6 gap-y-8">
-          {visibleTemplates.map((tpl) => {
-            const fileCount = tpl.files?.length ? tpl.files.length : 1;
-            const layout = classifyTemplateLayout(tpl);
-            const tplCategory = TEMPLATE_CATEGORIES.find((c) => c.kind === layout.kind);
-            const badgeText = tplCategory?.badge ?? activeCategory.badge;
-            const cardAspectClass = getTemplateAspectClass(tpl);
+        <div className="space-y-8">
+          {templateChunks.map((chunk, chunkIdx) => (
+            <Fragment key={`${selectedKind}-chunk-${chunkIdx}`}>
+              <section
+                aria-label={`${activeCategory.label} section ${chunkIdx + 1}`}
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 items-start gap-x-6 gap-y-8"
+              >
+                {chunk.map((tpl) => {
+                  const fileCount = tpl.files?.length ? tpl.files.length : 1;
+                  const layout = classifyTemplateLayout(tpl);
+                  const tplCategory = TEMPLATE_CATEGORIES.find((c) => c.kind === layout.kind);
+                  const badgeText = tplCategory?.badge ?? activeCategory.badge;
+                  const cardAspectClass = getTemplateAspectClass(tpl);
 
-            return (
-              <div key={tpl.id} className="group flex flex-col">
-                <button
-                  type="button"
-                  disabled={isSubmitting}
-                  onClick={() => onSelectTemplate(tpl)}
-                  className={cn(
-                    'relative w-full overflow-hidden rounded-lg bg-white text-left shadow-sm transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary disabled:opacity-60 border border-light-outline-variant/60 dark:border-dark-outline-variant/50 hover:shadow-lg hover:-translate-y-0.5',
-                    cardAspectClass,
-                  )}
-                  aria-label={`Use ${tpl.name} template`}
-                >
-                  <TemplateThumbnail tpl={tpl} refreshNonce={refreshNonce} />
+                  return (
+                    <div key={tpl.id} className="group flex flex-col">
+                      <button
+                        type="button"
+                        disabled={isSubmitting}
+                        onClick={() => onSelectTemplate(tpl)}
+                        className={cn(
+                          'relative w-full overflow-hidden rounded-lg bg-white text-left shadow-sm transition-all duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-primary disabled:opacity-60 border border-light-outline-variant/60 dark:border-dark-outline-variant/50 hover:shadow-lg hover:-translate-y-0.5',
+                          cardAspectClass,
+                        )}
+                        aria-label={`Use ${tpl.name} template`}
+                      >
+                        <TemplateThumbnail tpl={tpl} refreshNonce={refreshNonce} />
 
-                  <div className="pointer-events-none absolute inset-0 flex items-end justify-center bg-gradient-to-t from-black/60 via-black/15 to-transparent p-4 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 font-label text-label-md font-medium text-slate-900 shadow-md">
-                      <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
-                        auto_awesome
-                      </span>
-                      {isSubmitting ? 'Creating...' : 'Use Template'}
-                    </span>
-                  </div>
-                </button>
+                        <div className="pointer-events-none absolute inset-0 flex items-end justify-center bg-gradient-to-t from-black/60 via-black/15 to-transparent p-4 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-within:opacity-100">
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 font-label text-label-md font-medium text-slate-900 shadow-md">
+                            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                              auto_awesome
+                            </span>
+                            {isSubmitting ? 'Creating...' : 'Use Template'}
+                          </span>
+                        </div>
+                      </button>
 
-                <div className="mt-2.5 flex items-center justify-between gap-2 px-0.5">
-                  <div className="min-w-0">
-                    <div className="truncate font-label text-label-lg font-medium text-light-on-surface dark:text-dark-on-surface">
-                      {tpl.name}
+                      <div className="mt-2.5 flex items-center justify-between gap-2 px-0.5">
+                        <div className="min-w-0">
+                          <div className="truncate font-label text-label-lg font-medium text-light-on-surface dark:text-dark-on-surface">
+                            {tpl.name}
+                          </div>
+                          {tpl.description ? (
+                            <p className="truncate font-body text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                              {tpl.description}
+                            </p>
+                          ) : null}
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {tpl.supportsPhoto ? (
+                            <span className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 bg-light-secondary-container/70 dark:bg-dark-secondary-container/60 font-label text-[10px] text-light-on-secondary-container dark:text-dark-on-secondary-container">
+                              <span className="material-symbols-outlined text-[12px]" aria-hidden="true">
+                                photo_camera
+                              </span>
+                              Photo
+                            </span>
+                          ) : layout.isColored ? (
+                            <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 border border-light-outline-variant/60 dark:border-dark-outline-variant/60 font-label text-[10px]">
+                              <span
+                                className="w-2 h-2 rounded-full"
+                                style={{ backgroundColor: layout.accent }}
+                                aria-hidden="true"
+                              />
+                              {badgeText === 'Resume' || badgeText === 'Cover Letter'
+                                ? 'Color'
+                                : badgeText}
+                            </span>
+                          ) : (
+                            <span className="rounded px-1.5 py-0.5 bg-light-surface-container dark:bg-dark-surface-container font-label text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                              {badgeText === 'Resume' || badgeText === 'Cover Letter'
+                                ? 'Simple'
+                                : badgeText}
+                            </span>
+                          )}
+                          <span className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                            {fileCount === 1 ? '.tex' : `${fileCount} files`}
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                    {tpl.description ? (
-                      <p className="truncate font-body text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                        {tpl.description}
-                      </p>
-                    ) : null}
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {tpl.supportsPhoto ? (
-                      <span className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 bg-light-secondary-container/70 dark:bg-dark-secondary-container/60 font-label text-[10px] text-light-on-secondary-container dark:text-dark-on-secondary-container">
-                        <span className="material-symbols-outlined text-[12px]" aria-hidden="true">
-                          photo_camera
-                        </span>
-                        Photo
-                      </span>
-                    ) : layout.isColored ? (
-                      <span className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 border border-light-outline-variant/60 dark:border-dark-outline-variant/60 font-label text-[10px]">
-                        <span
-                          className="w-2 h-2 rounded-full"
-                          style={{ backgroundColor: layout.accent }}
-                          aria-hidden="true"
-                        />
-                        {badgeText === 'Resume' || badgeText === 'Cover Letter'
-                          ? 'Color'
-                          : badgeText}
-                      </span>
-                    ) : (
-                      <span className="rounded px-1.5 py-0.5 bg-light-surface-container dark:bg-dark-surface-container font-label text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                        {badgeText === 'Resume' || badgeText === 'Cover Letter'
-                          ? 'Simple'
-                          : badgeText}
-                      </span>
-                    )}
-                    <span className="font-label text-[11px] text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                      {fileCount === 1 ? '.tex' : `${fileCount} files`}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+                  );
+                })}
+              </section>
+
+              {chunkIdx < templateChunks.length - 1 ? (
+                <GoogleAdSlot placement={`templates-infeed-${chunkIdx + 1}`} format="fluid" />
+              ) : null}
+            </Fragment>
+          ))}
         </div>
       )}
+
+      <GoogleAdSlot placement="templates-bottom" format="autorelaxed" />
     </div>
   );
 }
